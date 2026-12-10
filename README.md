@@ -2,7 +2,7 @@
 
 **Capa ligera de productividad para monorepos Nx + Lit + Vite + Biome**, con menú interactivo TUI (Ink), modo sin TTY (`--json`), catálogo de skills en GitHub Pages y extensión de VS Code integrada.
 
-> Documentación y descargas: **https://devtoolscli.github.io/lit-nx-devlayer/**
+> Parte de [**DevToolsCli**](https://github.com/DevToolsCli) · [Documentación y descargas](https://devtoolscli.github.io/lit-nx-devlayer/) · [Catálogo de herramientas](https://devtoolscli.github.io/.github/)
 
 ---
 
