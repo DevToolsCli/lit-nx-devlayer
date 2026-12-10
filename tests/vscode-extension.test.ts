@@ -11,8 +11,10 @@ import {
 } from '../src/core/vscode.ts';
 import { addDependencyToPackageJson } from '../vscode-extension/src/dependencyLinker.ts';
 import {
+  classifyExplorerTarget,
   detectImportContext,
   detectPackageManager,
+  evaluateAutoComponentFolder,
   extractImportedSpecifiers,
   findContainingPackage,
   getDependencyVersionSpec,
@@ -127,6 +129,101 @@ describe('VS Code extension workspace graph & dependency linker', () => {
     addDependencyToPackageJson(auth.moduleDir, '@acme/page-login', ver);
     const cyclic = scanWorkspace(root)!;
     expect(cyclic.cycles.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('classifies explorer targets by hierarchy (module container vs package root vs component dir)', () => {
+    const dir = createTempDir();
+    scaffoldProject({ cwd: dir, name: 'mono', scope: '@acme' });
+    const root = path.join(dir, 'mono');
+    const login = scaffoldModule({
+      ctx: resolveWorkspaceContext(root),
+      name: 'login',
+      type: 'page',
+    });
+
+    const idx = scanWorkspace(root)!;
+    expect(classifyExplorerTarget(idx, root)).toMatchObject({
+      kind: 'module-container',
+      targetParentDir: 'packages',
+    });
+    expect(classifyExplorerTarget(idx, path.join(root, 'packages'))).toMatchObject({
+      kind: 'module-container',
+      targetParentDir: 'packages',
+    });
+    expect(classifyExplorerTarget(idx, path.join(root, 'apps'))).toMatchObject({
+      kind: 'module-container',
+      targetParentDir: 'apps',
+    });
+    expect(classifyExplorerTarget(idx, login.moduleDir)).toMatchObject({
+      kind: 'package-root',
+      componentDir: path.join(login.moduleDir, 'src'),
+    });
+    expect(classifyExplorerTarget(idx, path.join(login.moduleDir, 'src'))).toMatchObject({
+      kind: 'component-dir',
+      componentDir: path.join(login.moduleDir, 'src'),
+    });
+  });
+
+  test('auto-scaffold folder evaluator accepts empty hyphenated folders inside <pkg>/src/ and rejects others', () => {
+    const dir = createTempDir();
+    scaffoldProject({ cwd: dir, name: 'mono', scope: '@acme' });
+    const root = path.join(dir, 'mono');
+    const login = scaffoldModule({
+      ctx: resolveWorkspaceContext(root),
+      name: 'login',
+      type: 'page',
+    });
+    const idx = scanWorkspace(root)!;
+
+    // Valid: empty hyphenated folder directly inside src/
+    const validCard = path.join(login.moduleDir, 'src', 'ui-card');
+    fs.mkdirSync(validCard, { recursive: true });
+    expect(evaluateAutoComponentFolder(idx, validCard)).toMatchObject({
+      eligible: true,
+      tag: 'ui-card',
+      targetDir: validCard,
+    });
+
+    // Valid: nested inside src/components/
+    const validNested = path.join(login.moduleDir, 'src', 'components', 'page-header');
+    fs.mkdirSync(validNested, { recursive: true });
+    expect(evaluateAutoComponentFolder(idx, validNested)).toMatchObject({
+      eligible: true,
+      tag: 'page-header',
+      targetDir: validNested,
+    });
+
+    // Reject: no hyphen (e.g. `components`, `utils`)
+    const noHyphen = path.join(login.moduleDir, 'src', 'utils');
+    fs.mkdirSync(noHyphen, { recursive: true });
+    expect(evaluateAutoComponentFolder(idx, noHyphen)).toMatchObject({
+      eligible: false,
+      reason: 'invalid-tag',
+    });
+
+    // Reject: non-empty folder
+    const nonEmpty = path.join(login.moduleDir, 'src', 'ui-existing');
+    fs.mkdirSync(nonEmpty, { recursive: true });
+    fs.writeFileSync(path.join(nonEmpty, 'note.txt'), 'hi', 'utf8');
+    expect(evaluateAutoComponentFolder(idx, nonEmpty)).toMatchObject({
+      eligible: false,
+      reason: 'not-empty',
+    });
+
+    // Reject: hyphenated folder outside src/ (e.g. in package root or packages/)
+    const outsideSrc = path.join(login.moduleDir, 'ui-outside');
+    fs.mkdirSync(outsideSrc, { recursive: true });
+    expect(evaluateAutoComponentFolder(idx, outsideSrc)).toMatchObject({
+      eligible: false,
+      reason: 'outside-src',
+    });
+
+    const inPackages = path.join(root, 'packages', 'ui-orphan');
+    fs.mkdirSync(inPackages, { recursive: true });
+    expect(evaluateAutoComponentFolder(idx, inPackages)).toMatchObject({
+      eligible: false,
+      reason: 'outside-package',
+    });
   });
 });
 

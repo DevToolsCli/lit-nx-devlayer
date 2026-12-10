@@ -320,6 +320,123 @@ export function detectImportContext(linePrefix: string): ImportContextMatch | nu
   return null;
 }
 
+export const VALID_COMPONENT_TAG_REGEX = /^[a-z][a-z0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export interface ExplorerTargetClassification {
+  kind: 'module-container' | 'package-root' | 'component-dir' | 'outside';
+  workspaceRoot: string;
+  targetParentDir?: string;
+  packageInfo?: WorkspacePackageInfo;
+  componentDir?: string;
+}
+
+export interface AutoComponentFolderEvaluation {
+  eligible: boolean;
+  reason?: string;
+  tag?: string;
+  targetDir?: string;
+  packageInfo?: WorkspacePackageInfo;
+}
+
+export function classifyExplorerTarget(
+  index: WorkspaceIndex,
+  fsPath: string
+): ExplorerTargetClassification {
+  const abs = path.resolve(fsPath);
+  const relFromRoot = path.relative(index.workspaceRoot, abs);
+  if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
+    return { kind: 'outside', workspaceRoot: index.workspaceRoot };
+  }
+
+  const pkg = findContainingPackage(index, abs);
+  if (pkg) {
+    const srcDir = path.join(pkg.absPath, 'src');
+    const relFromSrc = path.relative(srcDir, abs);
+    const isInsideSrc =
+      relFromSrc === '' || (!relFromSrc.startsWith('..') && !path.isAbsolute(relFromSrc));
+    if (isInsideSrc) {
+      return {
+        kind: 'component-dir',
+        workspaceRoot: index.workspaceRoot,
+        packageInfo: pkg,
+        componentDir: abs,
+      };
+    }
+    return {
+      kind: 'package-root',
+      workspaceRoot: index.workspaceRoot,
+      packageInfo: pkg,
+      componentDir: srcDir,
+    };
+  }
+
+  const normalizedRel = relFromRoot.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const targetParentDir = normalizedRel || index.packagesDir;
+  return {
+    kind: 'module-container',
+    workspaceRoot: index.workspaceRoot,
+    targetParentDir,
+  };
+}
+
+/**
+ * Checks whether a newly created folder qualifies for automatic Lit component triplet scaffolding:
+ * - Exists and is an empty directory
+ * - Lives strictly inside `<package>/src/` (not `src/` itself, not `node_modules` or `dist`)
+ * - Folder basename is a valid custom-element tag with at least one hyphen (e.g. `ui-card`)
+ */
+export function evaluateAutoComponentFolder(
+  index: WorkspaceIndex,
+  folderPath: string
+): AutoComponentFolderEvaluation {
+  const abs = path.resolve(folderPath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(abs);
+  } catch {
+    return { eligible: false, reason: 'not-found' };
+  }
+  if (!stat.isDirectory()) {
+    return { eligible: false, reason: 'not-directory' };
+  }
+
+  const folderName = path.basename(abs);
+  if (!VALID_COMPONENT_TAG_REGEX.test(folderName)) {
+    return { eligible: false, reason: 'invalid-tag' };
+  }
+
+  const pkg = findContainingPackage(index, abs);
+  if (!pkg) {
+    return { eligible: false, reason: 'outside-package' };
+  }
+
+  const srcDir = path.join(pkg.absPath, 'src');
+  const relFromSrc = path.relative(srcDir, abs);
+  if (!relFromSrc || relFromSrc.startsWith('..') || path.isAbsolute(relFromSrc)) {
+    return { eligible: false, reason: 'outside-src' };
+  }
+
+  const segments = relFromSrc.split(path.sep);
+  if (segments.some((s) => s === 'node_modules' || s === 'dist' || s.startsWith('.'))) {
+    return { eligible: false, reason: 'ignored-segment' };
+  }
+
+  try {
+    if (fs.readdirSync(abs).length > 0) {
+      return { eligible: false, reason: 'not-empty' };
+    }
+  } catch {
+    return { eligible: false, reason: 'unreadable' };
+  }
+
+  return {
+    eligible: true,
+    tag: folderName,
+    targetDir: abs,
+    packageInfo: pkg,
+  };
+}
+
 export function extractImportedSpecifiers(documentText: string): DocumentImportSpecifier[] {
   const results: DocumentImportSpecifier[] = [];
   const lines = documentText.split(/\r?\n/);

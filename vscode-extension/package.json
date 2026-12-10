@@ -2,7 +2,7 @@
   "name": "lit-nx-devlayer",
   "displayName": "Lit Nx DevLayer",
   "description": "Smart cross-package import autocomplete with auto-linking, visual workspace dependency graph, and Lit component triplet generator backed by lit-nx CLI.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "devtoolscli",
   "license": "MIT",
   "repository": {
@@ -29,6 +29,9 @@
   "activationEvents": [
     "workspaceContains:nx.json",
     "workspaceContains:nx-lit.json",
+    "onLanguage:typescript",
+    "onLanguage:typescriptreact",
+    "onCommand:litNx.createModule",
     "onCommand:litNx.createComponent",
     "onCommand:litNx.openDependencyGraph",
     "onCommand:litNx.linkWorkspaceDependency"
@@ -36,6 +39,11 @@
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
+      {
+        "command": "litNx.createModule",
+        "title": "lit-nx: Nuevo módulo...",
+        "category": "lit-nx"
+      },
       {
         "command": "litNx.createComponent",
         "title": "lit-nx: Nuevo componente Lit...",
@@ -60,8 +68,14 @@
     "menus": {
       "explorer/context": [
         {
+          "command": "litNx.createModule",
+          "group": "navigation@10",
+          "when": "explorerResourceIsFolder && !(resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+([\\\\/]|$)/)"
+        },
+        {
           "command": "litNx.createComponent",
-          "group": "navigation@10"
+          "group": "navigation@10",
+          "when": "resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+([\\\\/]|$)/"
         }
       ],
       "commandPalette": [
@@ -94,6 +108,11 @@
           "type": "boolean",
           "default": true,
           "description": "Re-exportar automáticamente los componentes Lit nuevos en src/index.ts al crearlos desde el menú contextual."
+        },
+        "litNx.autoScaffoldComponentOnFolderCreate": {
+          "type": "boolean",
+          "default": true,
+          "description": "Al crear una carpeta vacía con guion (ej. ui-card) dentro de packages/<módulo>/src/, genera automáticamente la terna del componente Lit con el mismo nombre."
         }
       }
     }

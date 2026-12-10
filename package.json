@@ -1,6 +1,6 @@
 {
   "name": "@dev_tools_cli/lit-nx-devlayer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nx + Lit + Vite scaffolding CLI with compact Ink TUI, full non-TTY support, and skills catalog",
   "license": "MIT",
   "type": "module",

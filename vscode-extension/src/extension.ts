@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { runLitNxComponentCli } from './cliRunner.ts';
+import { runLitNxComponentCli, runLitNxModuleCli } from './cliRunner.ts';
 import {
   LINK_DEPENDENCY_COMMAND,
   MissingWorkspaceDepCodeActionProvider,
@@ -11,14 +11,26 @@ import {
 import { addDependencyToPackageJson, runWorkspaceInstall } from './dependencyLinker.ts';
 import { DependencyGraphPanel } from './graphPanel.ts';
 import {
+  VALID_COMPONENT_TAG_REGEX,
+  classifyExplorerTarget,
   detectPackageManager,
+  evaluateAutoComponentFolder,
   findWorkspaceRoot,
   getDependencyVersionSpec,
   scanWorkspace,
   type WorkspaceIndex,
 } from './workspace.ts';
 
-const VALID_TAG_REGEX = /^[a-z][a-z0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const VALID_TAG_REGEX = VALID_COMPONENT_TAG_REGEX;
+const VALID_MODULE_NAME_REGEX = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+const MODULE_TYPE_PICKS = [
+  { label: 'page-<nombre>', description: 'Página o vista principal', value: 'page' },
+  { label: 'module-<nombre>', description: 'Módulo funcional reutilizable', value: 'module' },
+  { label: 'api-<nombre>', description: 'Capa o cliente de integración API', value: 'api' },
+  { label: 'component-<nombre>', description: 'Componente UI independiente', value: 'component' },
+  { label: '<nombre libre>', description: 'Sin prefijo fijo', value: 'custom' },
+] as const;
 
 const SUPPORTED_LANGUAGES: vscode.DocumentSelector = [
   { language: 'typescript', scheme: 'file' },
@@ -193,24 +205,8 @@ export function activate(context: vscode.ExtensionContext): void {
     )
   );
 
-  // 2. Explorer context menu: create Lit component via `lit-nx component --json`
-  const createComponentInDir = async (targetDir: string) => {
-    const tag = await vscode.window.showInputBox({
-      title: 'lit-nx: Nuevo componente Lit',
-      prompt: 'Tag del custom element (generará <prefijo-nombre>.ts, <prefijo.nombre>.ts y .css)',
-      placeHolder: 'ui-login-card',
-      validateInput: (val) => {
-        const clean = val.trim().toLowerCase();
-        if (!clean) return 'Ingresa el nombre del componente (ej. ui-card).';
-        if (!VALID_TAG_REGEX.test(clean)) {
-          return 'Debe estar en minúsculas y contener al menos un guion (ej. ui-card o page-login).';
-        }
-        return null;
-      },
-    });
-
-    if (!tag) return;
-
+  // 2. Explorer context menu: create Lit module (`lit-nx module`) & component (`lit-nx component`)
+  const scaffoldComponentDirect = async (targetDir: string, tag: string) => {
     const cfg = vscode.workspace.getConfiguration('litNx');
     const configuredCliPath = cfg.get<string>('cliPath', '');
     const exportFromIndex = cfg.get<boolean>('exportComponentInIndex', true);
@@ -219,7 +215,7 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Window,
-        title: `lit-nx: Generando <${tag.trim().toLowerCase()}>...`,
+        title: `lit-nx: Generando <${tag}>...`,
       },
       async () => {
         try {
@@ -227,7 +223,7 @@ export function activate(context: vscode.ExtensionContext): void {
             configuredCliPath,
             workspaceRoot,
             targetDir,
-            tag: tag.trim().toLowerCase(),
+            tag,
             exportFromIndex,
           });
 
@@ -250,13 +246,151 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   };
 
+  const createComponentInDir = async (targetDir: string) => {
+    const tag = await vscode.window.showInputBox({
+      title: 'lit-nx: Nuevo componente Lit',
+      prompt: 'Tag del custom element (generará <prefijo-nombre>.ts, <prefijo.nombre>.ts y .css)',
+      placeHolder: 'ui-login-card',
+      validateInput: (val) => {
+        const clean = val.trim().toLowerCase();
+        if (!clean) return 'Ingresa el nombre del componente (ej. ui-card).';
+        if (!VALID_TAG_REGEX.test(clean)) {
+          return 'Debe estar en minúsculas y contener al menos un guion (ej. ui-card o page-login).';
+        }
+        return null;
+      },
+    });
+
+    if (!tag) return;
+    await scaffoldComponentDirect(targetDir, tag.trim().toLowerCase());
+  };
+
+  const createModuleInDir = async (workspaceRoot: string, targetParentDir: string) => {
+    const pickedType = await vscode.window.showQuickPick(MODULE_TYPE_PICKS, {
+      title: 'lit-nx: Nuevo módulo (1/3)',
+      placeHolder: `Selecciona el prefijo/tipo del módulo en "${targetParentDir}/"`,
+    });
+    if (!pickedType) return;
+
+    const rawName = await vscode.window.showInputBox({
+      title: 'lit-nx: Nuevo módulo (2/3)',
+      prompt:
+        pickedType.value === 'custom'
+          ? `Nombre libre de la carpeta en ${targetParentDir}/ (ej. admin o registro-vehiculos)`
+          : `Nombre base del módulo (se creará ${pickedType.value}-<nombre> en ${targetParentDir}/)`,
+      placeHolder: pickedType.value === 'custom' ? 'admin' : 'login',
+      validateInput: (val) => {
+        const clean = val.trim().toLowerCase();
+        if (!clean) return 'Ingresa el nombre del módulo.';
+        if (!VALID_MODULE_NAME_REGEX.test(clean)) {
+          return 'Usa minúsculas, números y guiones (ej. login o registro-vehiculos).';
+        }
+        return null;
+      },
+    });
+    if (!rawName) return;
+
+    const description = await vscode.window.showInputBox({
+      title: 'lit-nx: Nuevo módulo (3/3)',
+      prompt: 'Descripción corta del módulo (opcional, Enter para omitir)',
+      placeHolder: 'Pantalla de acceso de usuarios',
+    });
+    if (description === undefined) return;
+
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `lit-nx: Creando módulo "${rawName.trim().toLowerCase()}"...`,
+      },
+      async () => {
+        try {
+          const res = await runLitNxModuleCli({
+            configuredCliPath,
+            workspaceRoot,
+            name: rawName.trim().toLowerCase(),
+            type: pickedType.value,
+            description: description.trim() || undefined,
+            targetParentDir,
+          });
+
+          const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+          updateStatusBar();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+
+          const viewAbs = path.join(
+            res.module.moduleDir,
+            'src',
+            res.module.mainComponent.viewFile
+          );
+          if (fs.existsSync(viewAbs)) {
+            const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(viewAbs));
+            await vscode.window.showTextDocument(doc);
+          }
+
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: módulo ${res.module.packageName} creado en ${res.module.relativeModuleDir}`,
+            5000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: No se pudo crear el módulo: ${(err as Error).message}`
+          );
+        }
+      }
+    );
+  };
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('litNx.createModule', async (uri?: vscode.Uri) => {
+      const idx =
+        uri?.scheme === 'file'
+          ? workspaceCache.getIndexForPath(uri.fsPath)
+          : workspaceCache.getActiveIndex();
+
+      if (!idx) {
+        void vscode.window.showWarningMessage(
+          'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+        );
+        return;
+      }
+
+      let targetParentDir = idx.packagesDir;
+      if (uri?.scheme === 'file') {
+        const stat = fs.existsSync(uri.fsPath) ? fs.statSync(uri.fsPath) : null;
+        const folderPath = stat?.isDirectory() ? uri.fsPath : path.dirname(uri.fsPath);
+        const classification = classifyExplorerTarget(idx, folderPath);
+        if (classification.kind === 'module-container' && classification.targetParentDir) {
+          targetParentDir = classification.targetParentDir;
+        }
+      }
+
+      await createModuleInDir(idx.workspaceRoot, targetParentDir);
+    })
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand('litNx.createComponent', async (uri?: vscode.Uri) => {
       let targetDir: string | undefined;
 
       if (uri?.scheme === 'file') {
         const stat = fs.existsSync(uri.fsPath) ? fs.statSync(uri.fsPath) : null;
-        targetDir = stat?.isDirectory() ? uri.fsPath : path.dirname(uri.fsPath);
+        const clickedDir = stat?.isDirectory() ? uri.fsPath : path.dirname(uri.fsPath);
+        const idx = workspaceCache.getIndexForPath(clickedDir);
+        if (idx) {
+          const classification = classifyExplorerTarget(idx, clickedDir);
+          if (classification.kind === 'component-dir' || classification.kind === 'package-root') {
+            targetDir = classification.componentDir;
+          } else {
+            targetDir = clickedDir;
+          }
+        } else {
+          targetDir = clickedDir;
+        }
       } else {
         const idx = workspaceCache.getActiveIndex();
         if (idx && idx.packages.length > 0) {
@@ -266,7 +400,7 @@ export function activate(context: vscode.ExtensionContext): void {
               description: `${p.relativePath}/src`,
               absDir: path.join(p.absPath, 'src'),
             })),
-            { placeHolder: 'Selecciona el paquete donde crear el componente Lit' }
+            { placeHolder: 'Selecciona el módulo donde crear el componente Lit' }
           );
           targetDir = picked?.absDir;
         } else if (vscode.window.activeTextEditor?.document.uri.scheme === 'file') {
@@ -278,12 +412,42 @@ export function activate(context: vscode.ExtensionContext): void {
 
       if (!targetDir) {
         void vscode.window.showWarningMessage(
-          'lit-nx: Abre un folder o haz clic derecho en una carpeta del explorador.'
+          'lit-nx: Abre un folder o haz clic derecho dentro de un módulo (packages/<módulo>/src/).'
         );
         return;
       }
 
       await createComponentInDir(targetDir);
+    })
+  );
+
+  // 2b. Auto-scaffold Lit component triplet when user creates a hyphenated folder inside `<pkg>/src/`
+  const inFlightAutoFolders = new Set<string>();
+  context.subscriptions.push(
+    vscode.workspace.onDidCreateFiles(async (event) => {
+      const enabled = vscode.workspace
+        .getConfiguration('litNx')
+        .get<boolean>('autoScaffoldComponentOnFolderCreate', true);
+      if (!enabled) return;
+
+      for (const uri of event.files) {
+        if (uri.scheme !== 'file') continue;
+        const absPath = path.resolve(uri.fsPath);
+        if (inFlightAutoFolders.has(absPath)) continue;
+
+        const idx = workspaceCache.getIndexForPath(absPath);
+        if (!idx) continue;
+
+        const check = evaluateAutoComponentFolder(idx, absPath);
+        if (!check.eligible || !check.tag || !check.targetDir) continue;
+
+        inFlightAutoFolders.add(absPath);
+        try {
+          await scaffoldComponentDirect(check.targetDir, check.tag);
+        } finally {
+          inFlightAutoFolders.delete(absPath);
+        }
+      }
     })
   );
 

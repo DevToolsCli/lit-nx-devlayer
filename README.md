@@ -157,7 +157,10 @@ lit-nx config init --in package   # guarda bajo "nx-lit" en package.json
 - **Funciones en el editor:**
   1. Autocompletado inteligente de imports entre paquetes con auto-enlace en `package.json` + `install` en la raíz Nx solo al confirmar (y QuickFix para imports escritos a mano).
   2. Panel visual de grafo de dependencias (`lit-nx: Abrir grafo de dependencias`) con detección de ciclos y barra de estado.
-  3. Menú contextual en el explorador (`lit-nx: Nuevo componente Lit...`) delegando en `lit-nx component --json`.
+  3. **Menú contextual jerárquico en el explorador:**
+     - En la raíz o en `packages/` (`apps/`): muestra **`lit-nx: Nuevo módulo...`** (delegando en `lit-nx module --json`).
+     - Dentro de un módulo (`packages/<módulo>/...`): muestra **`lit-nx: Nuevo componente Lit...`** (delegando en `lit-nx component --json`, redirigiendo automáticamente a `src/` si haces clic en la raíz del módulo).
+  4. **Auto-scaffolding al crear carpeta:** al crear una carpeta vacía con guion (ej. `ui-card` o `login-form`) dentro de `packages/<módulo>/src/`, genera automáticamente la terna `<nombre>.ts`, `<prefijo.nombre>.ts` y `<nombre>.css` dentro de esa carpeta y la re-exporta en `src/index.ts` (configurable con `litNx.autoScaffoldComponentOnFolderCreate`).
 
 ---
 
