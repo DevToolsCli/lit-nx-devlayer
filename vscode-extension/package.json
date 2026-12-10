@@ -1,0 +1,106 @@
+{
+  "name": "lit-nx-devlayer",
+  "displayName": "Lit Nx DevLayer",
+  "description": "Smart cross-package import autocomplete with auto-linking, visual workspace dependency graph, and Lit component triplet generator backed by lit-nx CLI.",
+  "version": "0.1.0",
+  "publisher": "devtoolscli",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DevToolsCli/lit-nx-devlayer.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Snippets",
+    "Visualization"
+  ],
+  "keywords": [
+    "nx",
+    "lit",
+    "vite",
+    "monorepo",
+    "web-components",
+    "scaffolding",
+    "dependency-graph"
+  ],
+  "activationEvents": [
+    "workspaceContains:nx.json",
+    "workspaceContains:nx-lit.json",
+    "onCommand:litNx.createComponent",
+    "onCommand:litNx.openDependencyGraph",
+    "onCommand:litNx.linkWorkspaceDependency"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "litNx.createComponent",
+        "title": "lit-nx: Nuevo componente Lit...",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.openDependencyGraph",
+        "title": "lit-nx: Abrir grafo de dependencias",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.refreshWorkspace",
+        "title": "lit-nx: Refrescar índice del workspace",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.linkWorkspaceDependency",
+        "title": "lit-nx: Enlazar dependencia del workspace",
+        "category": "lit-nx"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "litNx.createComponent",
+          "group": "navigation@10"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "litNx.linkWorkspaceDependency",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Lit Nx DevLayer",
+      "properties": {
+        "litNx.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Ruta opcional al ejecutable lit-nx. Si está vacía, se busca automáticamente en PATH y en las rutas estándar de instalación."
+        },
+        "litNx.packageManager": {
+          "type": "string",
+          "enum": ["auto", "npm", "bun", "pnpm"],
+          "default": "auto",
+          "description": "Gestor de paquetes usado para enlazar dependencias en la raíz del monorepo Nx."
+        },
+        "litNx.autoInstallOnImport": {
+          "type": "boolean",
+          "default": true,
+          "description": "Agregar automáticamente la dependencia a package.json y ejecutar el enlace en la raíz Nx al aceptar una sugerencia de import entre paquetes."
+        },
+        "litNx.exportComponentInIndex": {
+          "type": "boolean",
+          "default": true,
+          "description": "Re-exportar automáticamente los componentes Lit nuevos en src/index.ts al crearlos desde el menú contextual."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-09",
+  "skills": [
+    {
+      "id": "ui-design-basics",
+      "name": "UI Design Basics",
+      "description": "Guía base de diseño UI sobrio, accesible y libre de apariencia genérica de IA (espaciado 4px, Light/Dark, contraste WCAG, tipografía, iconos, copy y movimiento).",
+      "version": "1.0.0",
+      "tags": ["design", "ui", "css", "accessibility", "lit"],
+      "files": ["SKILL.md"]
+    },
+    {
+      "id": "lit-component-triplet",
+      "name": "Lit Component Triplet",
+      "description": "Convenciones para crear componentes Lit separados en vista (.ts), lógica (.script.ts) y estilos (.css?inline) usando lit-nx.",
+      "version": "1.0.0",
+      "tags": ["lit", "web-components", "scaffolding"],
+      "files": ["SKILL.md"]
+    },
+    {
+      "id": "lit-nx-workspace",
+      "name": "Lit + Nx Workspace Workflow",
+      "description": "Guía para trabajar con monorepos Nx + Lit + Vite + Biome y ejecutar lit-nx en modo sin TTY.",
+      "version": "1.0.0",
+      "tags": ["nx", "monorepo", "vite", "biome", "cli"],
+      "files": ["SKILL.md"]
+    }
+  ]
+}

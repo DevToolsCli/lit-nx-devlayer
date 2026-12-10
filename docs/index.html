@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark light" />
+  <title>lit-nx — Capa de herramientas Nx + Lit + Vite</title>
+  <meta
+    name="description"
+    content="Scaffolding limpio para monorepos Nx + Lit + Vite + Biome con menú TUI en Ink, modo sin TTY (--json), catálogo de skills y extensión de VS Code."
+  />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#">
+        <img src="./favicon.svg" alt="" width="26" height="26" />
+        <span>lit-nx</span>
+        <span class="brand-tag" id="release-badge">v0.1.0</span>
+      </a>
+
+      <nav class="nav" aria-label="Navegación principal">
+        <a href="#problema">Problema</a>
+        <a href="#cli">CLI</a>
+        <a href="#vscode">Extensión VS Code</a>
+        <a href="#skills">Skills</a>
+        <a href="#instalar-binario">Instalar con curl</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="icon-btn" id="theme-toggle" type="button">Tema claro</button>
+        <a
+          class="icon-btn"
+          href="https://github.com/DevToolsCli/lit-nx-devlayer"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ── HERO: npm install up front (Nx-style architecture) ── -->
+    <section class="hero">
+      <div class="hero-overlay">
+        <div class="container hero-grid">
+          <div>
+            <div class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span>@dev_tools_cli/lit-nx-devlayer</span>
+            </div>
+            <h1>Monorepos Nx + Lit sin plugins frágiles ni boilerplate</h1>
+            <p class="hero-lead">
+              Crea proyectos, módulos limpios y ternas de componentes Lit desde una CLI con menú
+              interactivo Ink y modo completo sin TTY. Incluye extensión de VS Code con
+              autocompletado entre paquetes y grafo de dependencias.
+            </p>
+
+            <div
+              class="install-card"
+              data-tab-group="hero-install"
+              data-code-target="hero-cmd"
+              data-note-target="hero-note"
+            >
+              <div class="tab-bar" role="tablist" aria-label="Gestor de paquetes">
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="true"
+                  data-cmd="npm install -g @dev_tools_cli/lit-nx-devlayer"
+                  data-note="Instala el comando global lit-nx. Al ejecutarlo, sincroniza automáticamente la extensión de VS Code si detecta code."
+                >npm</button>
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  data-cmd="npx @dev_tools_cli/lit-nx-devlayer"
+                  data-note="Ejecuta lit-nx al instante sin instalación global."
+                >npx</button>
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  data-cmd="bun add -g @dev_tools_cli/lit-nx-devlayer"
+                  data-note="Instala globalmente con Bun."
+                >bun</button>
+              </div>
+              <div class="cmd-row">
+                <code><span class="cmd-prompt">$</span><span id="hero-cmd">npm install -g @dev_tools_cli/lit-nx-devlayer</span></code>
+                <button class="copy-btn" type="button" data-copy-target="hero-cmd">Copiar</button>
+              </div>
+            </div>
+
+            <p class="hero-subnote" id="hero-note">
+              Instala el comando global lit-nx. Al ejecutarlo, sincroniza automáticamente la extensión de VS Code si detecta code.
+            </p>
+
+            <div class="hero-cta-row">
+              <a class="btn btn-primary" href="#cli">Explorar comandos</a>
+              <a class="btn" href="#instalar-binario">Instalar binario vía curl / PowerShell</a>
+            </div>
+          </div>
+
+          <div class="preview-shell" aria-label="Vista previa de lit-nx TUI y grafo">
+            <div class="preview-chrome">
+              <div class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span>lit-nx · frontend-web (@org)</span>
+              <span>Ink TUI</span>
+            </div>
+            <div class="preview-body">
+              <div class="tui-title">lit-nx · Menú principal · @org/source (@org)</div>
+              <div class="tui-row active">❯ 1. Crear componente Lit [page-login]</div>
+              <div class="tui-row">  2. Crear módulo (package) <span class="tui-dim">— packages/</span></div>
+              <div class="tui-row">  3. Crear proyecto Nx + Lit</div>
+              <div class="tui-row">  4. Instalar / explorar skills <span class="tui-dim">— .agents/skills</span></div>
+              <div class="tui-row">  5. Extensión VS Code <span class="tui-dim">— .vsix integrada</span></div>
+              <div class="tui-row">  6. Configuración <span class="tui-dim">— nx-lit.json / package.json</span></div>
+              <div class="tui-row" style="margin-top:8px;">
+                <span class="tui-ok">✓</span>
+                <span>packages/page-login/src/{page-login.ts, page.login.ts, page-login.css}</span>
+              </div>
+            </div>
+            <div class="preview-graph">
+              <div class="preview-graph-label">Grafo de dependencias · Extensión VS Code</div>
+              <svg viewBox="0 0 460 116" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Grafo de ejemplo entre shell, page-login y module-auth">
+                <defs>
+                  <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+                  </marker>
+                </defs>
+                <path d="M 122 36 C 150 36, 154 36, 178 36" stroke="#38bdf8" stroke-width="1.6" fill="none" marker-end="url(#arr)" />
+                <path d="M 122 44 C 152 44, 156 84, 178 84" stroke="#94a3b8" stroke-opacity="0.55" stroke-width="1.4" fill="none" marker-end="url(#arr)" />
+                <path d="M 294 36 C 322 36, 326 60, 348 60" stroke="#38bdf8" stroke-width="1.6" fill="none" marker-end="url(#arr)" />
+                <g transform="translate(8,14)">
+                  <rect width="114" height="44" rx="7" fill="#151f32" stroke="#38bdf8" stroke-width="1.4" />
+                  <text x="12" y="21" fill="#f8fafc" font-size="11" font-weight="600" font-family="ui-monospace,monospace">apps/shell</text>
+                  <text x="12" y="35" fill="#94a3b8" font-size="9.5" font-family="ui-monospace,monospace">→2 deps</text>
+                </g>
+                <g transform="translate(180,14)">
+                  <rect width="114" height="44" rx="7" fill="#151f32" stroke="rgba(148,163,184,0.35)" stroke-width="1.2" />
+                  <text x="12" y="21" fill="#f8fafc" font-size="11" font-weight="600" font-family="ui-monospace,monospace">@org/page-login</text>
+                  <text x="12" y="35" fill="#94a3b8" font-size="9.5" font-family="ui-monospace,monospace">packages/page-login</text>
+                </g>
+                <g transform="translate(180,64)">
+                  <rect width="114" height="40" rx="7" fill="#151f32" stroke="rgba(148,163,184,0.28)" stroke-width="1.2" />
+                  <text x="12" y="19" fill="#f8fafc" font-size="11" font-weight="600" font-family="ui-monospace,monospace">@org/ui-kit</text>
+                  <text x="12" y="32" fill="#94a3b8" font-size="9.5" font-family="ui-monospace,monospace">packages/ui-kit</text>
+                </g>
+                <g transform="translate(350,38)">
+                  <rect width="102" height="44" rx="7" fill="#151f32" stroke="#34d399" stroke-width="1.3" />
+                  <text x="10" y="21" fill="#f8fafc" font-size="10.5" font-weight="600" font-family="ui-monospace,monospace">@org/auth</text>
+                  <text x="10" y="35" fill="#94a3b8" font-size="9.5" font-family="ui-monospace,monospace">←2 usos</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── EL DOLOR QUE RESUELVE ── -->
+    <section class="section section--subtle" id="problema">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Por qué existe lit-nx</div>
+          <h2>Resuelve la fricción diaria de Nx + Lit sin atarte a plugins internos</h2>
+          <p class="section-lead">
+            Nx no ofrece un plugin oficial <code>@nx/lit</code>. Clonar paquetes manualmente
+            arrastra configuración residual y rompe la consistencia entre equipos y editores.
+          </p>
+        </div>
+
+        <div class="compare-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <span class="badge-dot badge-dot--danger" aria-hidden="true"></span>
+              <span>Sin lit-nx</span>
+            </div>
+            <ul class="clean-list">
+              <li><span>×</span><span><strong>Plugins acoplados a @nx/devkit</strong> que se rompen en cada cambio mayor de Nx.</span></li>
+              <li><span>×</span><span><strong>Módulos contaminados</strong> con carpetas heredadas de <code>openapi/</code>, <code>orval</code>, <code>mprocs.yaml</code> y <code>config/</code>.</span></li>
+              <li><span>×</span><span><strong>Biome roto en workspaces aislados</strong> cuando la configuración solo existe en la raíz.</span></li>
+              <li><span>×</span><span><strong>Imports entre paquetes sin enlazar</strong> en <code>package.json</code> al desarrollar en VS Code.</span></li>
+            </ul>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <span class="badge-dot badge-dot--ok" aria-hidden="true"></span>
+              <span>Con lit-nx</span>
+            </div>
+            <ul class="clean-list">
+              <li><span>✓</span><span><strong>Capa independiente sobre Nx</strong>: CLI propia en Ink + modo sin TTY (<code>--json</code>) para CI y agentes IA.</span></li>
+              <li><span>✓</span><span><strong>Esqueleto limpio por módulo</strong> con <code>src/index.ts</code> real, <code>tsconfig.json</code> heredado y <code>biome.json</code> propio.</span></li>
+              <li><span>✓</span><span><strong>Terna Lit uniforme</strong> (<code>&lt;prefijo-nombre&gt;.ts</code>, <code>&lt;prefijo.nombre&gt;.ts</code>, <code>.css?inline</code>) generada igual desde CLI o VS Code.</span></li>
+              <li><span>✓</span><span><strong>Autocompletado + auto-enlace en VS Code</strong> solo al confirmar el import, más grafo visual de dependencias.</span></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="cards-4">
+          <article class="card">
+            <span class="card-mono">01 · Config opcional</span>
+            <h3>nx-lit.json o package.json</h3>
+            <p>Funciona sin configuración infiriendo el scope. Opcionalmente lee <code>nx-lit.json</code> o el campo <code>"nx-lit"</code> en raíz.</p>
+          </article>
+          <article class="card">
+            <span class="card-mono">02 · Biome aislado</span>
+            <h3>biome.json por paquete</h3>
+            <p>Cada módulo mantiene su propio <code>biome.json</code> para que el formateo y lint sigan funcionando al abrir carpetas enfocadas.</p>
+          </article>
+          <article class="card">
+            <span class="card-mono">03 · TypeScript seco</span>
+            <h3>Herencia desde raíz</h3>
+            <p>Cada paquete extiende automáticamente la ruta relativa exacta a <code>tsconfig.base.json</code> con overrides mínimos de Vite.</p>
+          </article>
+          <article class="card">
+            <span class="card-mono">04 · Cero acoplamiento</span>
+            <h3>Stack desacoplado</h3>
+            <p>Logs, OpenAPI, mocks y demo proxy viven en paquetes <code>@dev_tools_cli/*</code> separados; los módulos nacen limpios.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── CLI EXPLORER ── -->
+    <section class="section" id="cli">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">CLI interactiva y sin TTY</div>
+          <h2>Un flujo guiado en terminal y comandos deterministas para automatización</h2>
+          <p class="section-lead">
+            Ejecuta <code>lit-nx</code> sin argumentos para abrir el menú TUI compacto, o invoca
+            cualquier subcomando con flags y <code>--json</code> desde scripts, CI o agentes IA.
+          </p>
+        </div>
+
+        <div class="cli-grid">
+          <div class="cli-tabs" role="tablist" aria-label="Comandos CLI">
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="project" aria-selected="false">
+              lit-nx project
+              <small>Monorepo Nx + Lit desde cero</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="module" aria-selected="true">
+              lit-nx module
+              <small>Módulo limpio (page, module, api...)</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="component" aria-selected="false">
+              lit-nx component
+              <small>Terna Lit vista / lógica / CSS</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="skills" aria-selected="false">
+              lit-nx skills
+              <small>Catálogo remoto en GitHub Pages</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="vscode" aria-selected="false">
+              lit-nx vscode
+              <small>Instalar/actualizar .vsix</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="info" aria-selected="false">
+              lit-nx info
+              <small>Contexto y grafo en JSON</small>
+            </button>
+          </div>
+
+          <div class="code-panel">
+            <div class="code-panel-head">
+              <span id="cli-panel-title">lit-nx module</span>
+              <button class="copy-btn" id="cli-panel-copy" type="button" data-copy="">Copiar comando</button>
+            </div>
+            <pre><code id="cli-panel-code"></code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── EXTENSIÓN VS CODE ── -->
+    <section class="section section--subtle" id="vscode">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Extensión VS Code (.vsix)</div>
+          <h2>Productividad directa en el editor, sincronizada por la CLI</h2>
+          <p class="section-lead">
+            <code>lit-nx</code> instala automáticamente la extensión al detectar VS Code (o Cursor /
+            Windsurf). Además, el <code>.vsix</code> se publica aquí mismo en GitHub Pages como
+            respaldo remoto directo.
+          </p>
+        </div>
+
+        <div class="cards-3">
+          <article class="card">
+            <span class="card-mono">Autocomplete + QuickFix</span>
+            <h3>Imports entre paquetes con auto-enlace</h3>
+            <p>
+              Sugiere los paquetes del workspace dentro de <code>import</code> y <code>export</code>.
+              Solo al confirmar la sugerencia agrega la dependencia al <code>package.json</code>
+              consumidor y ejecuta el <code>install</code> en la raíz Nx con progreso en la barra de estado.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-mono">Webview nativo</span>
+            <h3>Panel visual de grafo de dependencias</h3>
+            <p>
+              Layout topológico por capas adaptado al tema de VS Code, filtro por nombre, detección
+              de ciclos y accesos rápidos a <code>package.json</code>, <code>src/index.ts</code> y
+              creación de componentes.
+            </p>
+          </article>
+          <article class="card">
+            <span class="card-mono">Menú contextual</span>
+            <h3>Nuevo componente Lit desde el explorador</h3>
+            <p>
+              Clic derecho en cualquier carpeta → <code>lit-nx: Nuevo componente Lit...</code>.
+              Delega directamente en <code>lit-nx component --json</code> para mantener una sola
+              fuente de verdad en los templates.
+            </p>
+          </article>
+        </div>
+
+        <div class="hero-cta-row" style="margin-top:24px;">
+          <a class="btn btn-primary" href="./lit-nx-vscode.vsix" download>Descargar lit-nx-vscode.vsix</a>
+          <button class="btn" type="button" data-copy="lit-nx vscode install --remote">
+            Copiar: lit-nx vscode install --remote
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── CATÁLOGO DE SKILLS ── -->
+    <section class="section" id="skills">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Catálogo en GitHub Pages · docs/skills/skills.json</div>
+          <h2>Skills listas para instalar en tus proyectos</h2>
+          <p class="section-lead">
+            La CLI consulta <a href="./skills/skills.json"><code>skills/skills.json</code></a> en
+            línea y mantiene caché local + copia embebida para trabajar sin conexión.
+          </p>
+        </div>
+
+        <div class="skills-grid" id="skills-grid">
+          <article class="skill-card">
+            <div class="skill-top">
+              <span class="skill-id">ui-design-basics</span>
+              <span class="skill-ver">v1.0.0</span>
+            </div>
+            <p>Guía base de diseño UI sobrio, accesible y libre de apariencia genérica de IA.</p>
+          </article>
+          <article class="skill-card">
+            <div class="skill-top">
+              <span class="skill-id">lit-component-triplet</span>
+              <span class="skill-ver">v1.0.0</span>
+            </div>
+            <p>Convenciones para crear componentes Lit en terna vista / lógica / estilos.</p>
+          </article>
+          <article class="skill-card">
+            <div class="skill-top">
+              <span class="skill-id">lit-nx-workspace</span>
+              <span class="skill-ver">v1.0.0</span>
+            </div>
+            <p>Flujo de trabajo en monorepos Nx + Lit + Vite + Biome con lit-nx sin TTY.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── INSTALACIÓN VÍA CURL / BINARIO AUTOCONTENIDO ── -->
+    <section class="section section--subtle" id="instalar-binario">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker">Binario autocontenido · Sin Node ni Bun</div>
+          <h2>Instalación y actualización automática vía curl / PowerShell</h2>
+          <p class="section-lead">
+            Si prefieres un ejecutable global independiente en todo el PC, el instalador consulta el
+            último GitHub Release, verifica el binario y actualiza automáticamente si ya lo tenías
+            instalado.
+          </p>
+        </div>
+
+        <div class="binary-box">
+          <div>
+            <div
+              class="install-card"
+              style="max-width:none;"
+              data-tab-group="curl-install"
+              data-code-target="curl-cmd"
+              data-note-target="curl-note"
+            >
+              <div class="tab-bar" role="tablist" aria-label="Sistema operativo">
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="true"
+                  data-cmd="curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash"
+                  data-note="Instala en ~/.local/bin/lit-nx sin sudo. Si ya existe una versión previa, compara con el último release y actualiza automáticamente."
+                >Linux / WSL (curl)</button>
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  data-cmd="irm https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | iex"
+                  data-note="Instala en %LOCALAPPDATA%\lit-nx\bin\lit-nx.exe y actualiza el PATH de usuario sin permisos de administrador."
+                >Windows (PowerShell)</button>
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  data-cmd="curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -"
+                  data-note="Alternativa usando curl.exe nativo de Windows."
+                >Windows (curl.exe)</button>
+              </div>
+              <div class="cmd-row">
+                <code><span class="cmd-prompt">$</span><span id="curl-cmd">curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash</span></code>
+                <button class="copy-btn" type="button" data-copy-target="curl-cmd">Copiar</button>
+              </div>
+            </div>
+            <p class="hero-subnote" id="curl-note">
+              Instala en ~/.local/bin/lit-nx sin sudo. Si ya existe una versión previa, compara con el último release y actualiza automáticamente.
+            </p>
+          </div>
+
+          <div class="binary-meta">
+            <h3>Qué hace el script de instalación</h3>
+            <ul class="clean-list">
+              <li><span>1.</span><span>Resuelve el <strong>último release</strong> de <code>DevToolsCli/lit-nx-devlayer</code> sin depender del límite de API.</span></li>
+              <li><span>2.</span><span>Si <code>lit-nx</code> ya está instalado, compara versiones y <strong>actualiza</strong> (o avisa si ya estás al día).</span></li>
+              <li><span>3.</span><span>Verifica la firma del binario (ELF en Linux / PE en Windows) antes de reemplazarlo.</span></li>
+              <li><span>4.</span><span>Sincroniza automáticamente la extensión de VS Code si <code>code</code> está en tu <code>PATH</code>.</span></li>
+            </ul>
+            <div class="hero-cta-row" style="margin-top:14px;">
+              <a class="icon-btn" href="./install.sh">Ver install.sh</a>
+              <a class="icon-btn" href="./install.ps1">Ver install.ps1</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>@dev_tools_cli/lit-nx-devlayer · MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/DevToolsCli/lit-nx-devlayer">GitHub</a>
+        <a href="https://github.com/DevToolsCli/lit-nx-devlayer/releases">Releases</a>
+        <a href="./skills/skills.json">skills.json</a>
+        <a href="./lit-nx-vscode.vsix">VS Code .vsix</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

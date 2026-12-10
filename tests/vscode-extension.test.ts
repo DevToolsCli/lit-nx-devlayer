@@ -1,0 +1,181 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { resolveWorkspaceContext } from '../src/core/config.ts';
+import { scaffoldModule, scaffoldProject } from '../src/core/scaffold.ts';
+import {
+  ensureVsCodeExtensionInstalled,
+  VSCODE_BUNDLED_VERSION,
+  VSCODE_EXTENSION_ID,
+} from '../src/core/vscode.ts';
+import { addDependencyToPackageJson } from '../vscode-extension/src/dependencyLinker.ts';
+import {
+  detectImportContext,
+  detectPackageManager,
+  extractImportedSpecifiers,
+  findContainingPackage,
+  getDependencyVersionSpec,
+  hasDeclaredDependency,
+  scanWorkspace,
+} from '../vscode-extension/src/workspace.ts';
+
+const tmpDirs: string[] = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lit-nx-ext-test-'));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop();
+    if (dir && fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe('VS Code extension import context detection', () => {
+  test('matches ES import/export and dynamic import specifiers', () => {
+    expect(detectImportContext(`import { Foo } from "@org/pa`)).toEqual({
+      typed: '@org/pa',
+      startCol: 21,
+      quote: '"',
+    });
+    expect(detectImportContext(`import '@org/page`)).toEqual({
+      typed: '@org/page',
+      startCol: 8,
+      quote: "'",
+    });
+    expect(detectImportContext(`export * from "@org/`)).toEqual({
+      typed: '@org/',
+      startCol: 15,
+      quote: '"',
+    });
+    expect(detectImportContext(`const m = await import("@org/mod`)).toEqual({
+      typed: '@org/mod',
+      startCol: 24,
+      quote: '"',
+    });
+    expect(detectImportContext(`const x = "@org/page-login`)).toBeNull();
+  });
+
+  test('extracts imported specifiers for QuickFix inspection', () => {
+    const doc = [
+      'import "@org/page-login";',
+      'import { Auth } from "@org/module-auth";',
+      'const y = await import("@org/api-users");',
+    ].join('\n');
+
+    const specs = extractImportedSpecifiers(doc);
+    expect(specs.map((s) => s.specifier)).toEqual([
+      '@org/page-login',
+      '@org/module-auth',
+      '@org/api-users',
+    ]);
+  });
+});
+
+describe('VS Code extension workspace graph & dependency linker', () => {
+  test('adds missing dependency to consumer package.json and updates graph + cycles', () => {
+    const dir = createTempDir();
+    scaffoldProject({ cwd: dir, name: 'mono', scope: '@acme' });
+    const root = path.join(dir, 'mono');
+
+    const login = scaffoldModule({
+      ctx: resolveWorkspaceContext(root),
+      name: 'login',
+      type: 'page',
+    });
+    const auth = scaffoldModule({
+      ctx: resolveWorkspaceContext(root),
+      name: 'auth',
+      type: 'module',
+    });
+
+    const before = scanWorkspace(root);
+    expect(before).not.toBeNull();
+    expect(before!.packages).toHaveLength(2);
+    expect(before!.cycles).toHaveLength(0);
+
+    const loginPkgBefore = findContainingPackage(before!, path.join(login.moduleDir, 'src/index.ts'));
+    expect(loginPkgBefore?.name).toBe('@acme/page-login');
+    expect(hasDeclaredDependency(loginPkgBefore!, '@acme/module-auth')).toBe(false);
+
+    // Link @acme/module-auth into @acme/page-login
+    const pm = detectPackageManager(root);
+    expect(pm).toBe('npm');
+    const ver = getDependencyVersionSpec(pm);
+    expect(ver).toBe('*');
+
+    const res1 = addDependencyToPackageJson(login.moduleDir, '@acme/module-auth', ver);
+    expect(res1.changed).toBe(true);
+    // Calling again is idempotent
+    const res2 = addDependencyToPackageJson(login.moduleDir, '@acme/module-auth', ver);
+    expect(res2.changed).toBe(false);
+
+    const after = scanWorkspace(root)!;
+    const loginPkgAfter = after.packages.find((p) => p.name === '@acme/page-login')!;
+    const authPkgAfter = after.packages.find((p) => p.name === '@acme/module-auth')!;
+    expect(loginPkgAfter.internalDeps).toEqual(['@acme/module-auth']);
+    expect(authPkgAfter.dependents).toEqual(['@acme/page-login']);
+    expect(after.cycles).toHaveLength(0);
+
+    // Create a circular dependency and verify cycle detection catches it
+    addDependencyToPackageJson(auth.moduleDir, '@acme/page-login', ver);
+    const cyclic = scanWorkspace(root)!;
+    expect(cyclic.cycles.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('CLI auto-install VS Code extension guardrails', () => {
+  test('respects LIT_NX_NO_AUTO_VSCODE, optedOut state, and cached version fast-path', async () => {
+    const dir = createTempDir();
+    const stateFile = path.join(dir, 'vscode-state.json');
+    const prevStateEnv = process.env.LIT_NX_VSCODE_STATE_PATH;
+    const prevDisableEnv = process.env.LIT_NX_NO_AUTO_VSCODE;
+
+    try {
+      process.env.LIT_NX_VSCODE_STATE_PATH = stateFile;
+
+      // 1. Env disable
+      process.env.LIT_NX_NO_AUTO_VSCODE = '1';
+      expect((await ensureVsCodeExtensionInstalled()).action).toBe('skipped');
+      delete process.env.LIT_NX_NO_AUTO_VSCODE;
+
+      // 2. Explicit opt-out respected (e.g. after `lit-nx vscode uninstall`)
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({
+          editor: 'code',
+          extensionId: VSCODE_EXTENSION_ID,
+          optedOut: true,
+          updatedAt: new Date().toISOString(),
+        }),
+        'utf8'
+      );
+      expect((await ensureVsCodeExtensionInstalled()).action).toBe('skipped');
+
+      // 3. Cached current version fast-path avoids re-spawning editor
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({
+          editor: 'code',
+          extensionId: VSCODE_EXTENSION_ID,
+          installedVersion: VSCODE_BUNDLED_VERSION,
+          optedOut: false,
+          updatedAt: new Date().toISOString(),
+        }),
+        'utf8'
+      );
+      expect((await ensureVsCodeExtensionInstalled()).action).toBe('already-installed');
+    } finally {
+      if (prevStateEnv === undefined) delete process.env.LIT_NX_VSCODE_STATE_PATH;
+      else process.env.LIT_NX_VSCODE_STATE_PATH = prevStateEnv;
+      if (prevDisableEnv === undefined) delete process.env.LIT_NX_NO_AUTO_VSCODE;
+      else process.env.LIT_NX_NO_AUTO_VSCODE = prevDisableEnv;
+    }
+  });
+});
