@@ -4,5 +4,7 @@ vscode-extension/node_modules/
 vscode-extension/dist/
 *.vsix
 !docs/lit-nx-vscode.vsix
+*.tgz
+.conversation-id
 .DS_Store
 *.log
