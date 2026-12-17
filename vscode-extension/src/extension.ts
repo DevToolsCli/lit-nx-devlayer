@@ -1,23 +1,55 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { runLitNxComponentCli, runLitNxModuleCli } from './cliRunner.ts';
 import {
+  runLitNxComponentCli,
+  runLitNxDoctorFixCli,
+  runLitNxMigrateCli,
+  runLitNxModeCli,
+  runLitNxModuleCli,
+  runLitNxViteTemplateInitCli,
+  runLitNxViteTemplateSyncCli,
+} from './cliRunner.ts';
+import {
+  LINK_COMPONENT_COMMAND,
   LINK_DEPENDENCY_COMMAND,
+  LitComponentCompletionProvider,
   MissingWorkspaceDepCodeActionProvider,
   WorkspaceImportCompletionProvider,
   type WorkspaceIndexAccessor,
 } from './completionProvider.ts';
-import { addDependencyToPackageJson, runWorkspaceInstall } from './dependencyLinker.ts';
+import { setComponentExportedInIndex } from './componentExposure.ts';
+import {
+  CONVERT_MODE_DIRECT_COMMAND,
+  DuplicateComponentTagCodeActionProvider,
+  FIX_WORKSPACE_COMMAND,
+  MIGRATE_COMPONENT_DIRECT_COMMAND,
+  WorkspaceConfigCodeActionProvider,
+  publishWorkspaceDiagnostics,
+  summarizeConfigIssues,
+} from './configDiagnostics.ts';
+import {
+  ensureCrossPackageReferenceHealth,
+  runWorkspaceInstall,
+} from './dependencyLinker.ts';
 import { DependencyGraphPanel } from './graphPanel.ts';
+import {
+  CatalogPackageTreeItem,
+  ModuleComponentTreeItem,
+  ModuleComponentsTreeProvider,
+  WorkspaceCatalogTreeProvider,
+} from './sidebarViews.ts';
 import {
   VALID_COMPONENT_TAG_REGEX,
   classifyExplorerTarget,
   detectPackageManager,
   evaluateAutoComponentFolder,
+  findContainingPackage,
+  findDuplicateComponentTag,
   findWorkspaceRoot,
   getDependencyVersionSpec,
   scanWorkspace,
+  type PackageMode,
   type WorkspaceIndex,
 } from './workspace.ts';
 
@@ -31,6 +63,31 @@ const MODULE_TYPE_PICKS = [
   { label: 'component-<nombre>', description: 'Componente UI independiente', value: 'component' },
   { label: '<nombre libre>', description: 'Sin prefijo fijo', value: 'custom' },
 ] as const;
+
+const MODULE_MODE_PICKS: Array<{
+  label: string;
+  description: string;
+  detail: string;
+  value: PackageMode;
+}> = [
+  {
+    label: 'Interno (monorepo)',
+    description: 'Recomendado para módulos internos',
+    detail: 'Se importa directo desde src/index.ts (noEmit: true, sin build previo).',
+    value: 'internal',
+  },
+  {
+    label: 'Externo (librería compilable / npm)',
+    description: 'Publicable / reutilizable en otros proyectos',
+    detail: 'Compila dist/index.js (Vite lib) + dist/*.d.ts (tsconfig.lib.json) y conserva <scope>/source.',
+    value: 'external',
+  },
+];
+
+const JSON_LANGUAGES: vscode.DocumentSelector = [
+  { language: 'json', scheme: 'file' },
+  { language: 'jsonc', scheme: 'file' },
+];
 
 const SUPPORTED_LANGUAGES: vscode.DocumentSelector = [
   { language: 'typescript', scheme: 'file' },
@@ -74,6 +131,10 @@ class WorkspaceCache implements WorkspaceIndexAccessor {
     return scanned;
   }
 
+  getAllIndices(): WorkspaceIndex[] {
+    return Array.from(this.cache.values());
+  }
+
   refreshAll(): WorkspaceIndex | null {
     const roots = new Set<string>(this.cache.keys());
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
@@ -91,32 +152,55 @@ class WorkspaceCache implements WorkspaceIndexAccessor {
 
 export function activate(context: vscode.ExtensionContext): void {
   const workspaceCache = new WorkspaceCache();
+  const configDiagnostics = vscode.languages.createDiagnosticCollection('lit-nx');
+  context.subscriptions.push(configDiagnostics);
+
+  // Dedicated Lit Nx sidebar panel (2 sections: active module exposure + read-only workspace catalog)
+  const moduleComponentsProvider = new ModuleComponentsTreeProvider(workspaceCache);
+  const workspaceCatalogProvider = new WorkspaceCatalogTreeProvider(workspaceCache);
+  context.subscriptions.push(
+    vscode.window.registerTreeDataProvider('litNx.moduleComponentsView', moduleComponentsProvider),
+    vscode.window.registerTreeDataProvider('litNx.workspaceCatalogView', workspaceCatalogProvider)
+  );
 
   // Status bar shortcut to open dependency graph
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   statusBarItem.command = 'litNx.openDependencyGraph';
-  statusBarItem.tooltip = 'Abrir grafo visual de dependencias (lit-nx)';
 
-  const updateStatusBar = () => {
+  const syncDiagnosticsAndStatus = () => {
     const idx = workspaceCache.getActiveIndex();
+    publishWorkspaceDiagnostics(configDiagnostics, workspaceCache.getAllIndices());
+    moduleComponentsProvider.refresh();
+    workspaceCatalogProvider.refresh();
     if (idx) {
-      statusBarItem.text = `$(type-hierarchy) lit-nx (${idx.packages.length})`;
+      const counts = summarizeConfigIssues(idx.configIssues);
+      if (counts.errors > 0) {
+        statusBarItem.text = `$(error) lit-nx (${idx.packages.length} · ${counts.errors} err)`;
+        statusBarItem.tooltip = `lit-nx: ${counts.errors} error(es) y ${counts.warnings} aviso(s) de tsconfig/modo. Clic para abrir el grafo o ejecuta "lit-nx: Diagnosticar configuración".`;
+      } else if (counts.warnings > 0) {
+        statusBarItem.text = `$(warning) lit-nx (${idx.packages.length} · ${counts.warnings} avisos)`;
+        statusBarItem.tooltip = `lit-nx: ${counts.warnings} aviso(s) de configuración. Clic para abrir el grafo o ejecuta "lit-nx: Diagnosticar configuración".`;
+      } else {
+        statusBarItem.text = `$(type-hierarchy) lit-nx (${idx.packages.length})`;
+        statusBarItem.tooltip = 'Abrir grafo visual de dependencias (lit-nx)';
+      }
       statusBarItem.show();
     } else {
       statusBarItem.hide();
     }
   };
 
-  updateStatusBar();
+  workspaceCache.refreshAll();
+  syncDiagnosticsAndStatus();
   context.subscriptions.push(statusBarItem);
 
-  // Watch package.json & nx-lit.json changes to keep autocomplete and graph live
+  // Watch package.json, nx-lit.json, tsconfig*, and vite.config.ts to keep autocomplete, diagnostics & graph live
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleRefresh = () => {
     if (refreshTimer) clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
       const idx = workspaceCache.refreshAll();
-      updateStatusBar();
+      syncDiagnosticsAndStatus();
       if (idx && DependencyGraphPanel.current) {
         DependencyGraphPanel.current.update(idx);
       }
@@ -125,15 +209,40 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const pkgWatcher = vscode.workspace.createFileSystemWatcher('**/package.json');
   const cfgWatcher = vscode.workspace.createFileSystemWatcher('**/nx-lit.json');
-  pkgWatcher.onDidChange(scheduleRefresh);
-  pkgWatcher.onDidCreate(scheduleRefresh);
-  pkgWatcher.onDidDelete(scheduleRefresh);
-  cfgWatcher.onDidChange(scheduleRefresh);
-  cfgWatcher.onDidCreate(scheduleRefresh);
-  cfgWatcher.onDidDelete(scheduleRefresh);
-  context.subscriptions.push(pkgWatcher, cfgWatcher);
+  const tsWatcher = vscode.workspace.createFileSystemWatcher('**/tsconfig*.json');
+  const viteWatcher = vscode.workspace.createFileSystemWatcher('**/vite.config.ts');
+  const viteTplWatcher = vscode.workspace.createFileSystemWatcher('**/vite.template.ts');
+  const compSrcWatcher = vscode.workspace.createFileSystemWatcher('**/src/**/*.ts');
+  for (const w of [pkgWatcher, cfgWatcher, tsWatcher, viteWatcher, viteTplWatcher, compSrcWatcher]) {
+    w.onDidChange(scheduleRefresh);
+    w.onDidCreate(scheduleRefresh);
+    w.onDidDelete(scheduleRefresh);
+  }
+  context.subscriptions.push(
+    pkgWatcher,
+    cfgWatcher,
+    tsWatcher,
+    viteWatcher,
+    viteTplWatcher,
+    compSrcWatcher
+  );
 
-  // 1. Cross-package import autocomplete + QuickFix
+  // Config diagnostics QuickFix provider (on tsconfig.base.json, tsconfig.json, package.json)
+  // + Duplicate custom-element tag QuickFix provider (on TS/JS component files)
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider(
+      JSON_LANGUAGES,
+      new WorkspaceConfigCodeActionProvider(workspaceCache),
+      { providedCodeActionKinds: WorkspaceConfigCodeActionProvider.providedCodeActionKinds }
+    ),
+    vscode.languages.registerCodeActionsProvider(
+      SUPPORTED_LANGUAGES,
+      new DuplicateComponentTagCodeActionProvider(workspaceCache),
+      { providedCodeActionKinds: DuplicateComponentTagCodeActionProvider.providedCodeActionKinds }
+    )
+  );
+
+  // 1. Cross-package import autocomplete + `@<scope>` / `@lit` smart component autocomplete + QuickFix
   context.subscriptions.push(
     vscode.languages.registerCompletionItemProvider(
       SUPPORTED_LANGUAGES,
@@ -146,6 +255,17 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider(
+      SUPPORTED_LANGUAGES,
+      new LitComponentCompletionProvider(workspaceCache),
+      '@',
+      ':',
+      '/',
+      '-'
+    )
+  );
+
+  context.subscriptions.push(
     vscode.languages.registerCodeActionsProvider(
       SUPPORTED_LANGUAGES,
       new MissingWorkspaceDepCodeActionProvider(workspaceCache),
@@ -153,64 +273,186 @@ export function activate(context: vscode.ExtensionContext): void {
     )
   );
 
+  const hasTsModuleRecognitionError = (docUriStr: string | undefined, targetPkgName: string): boolean => {
+    if (!docUriStr) return false;
+    try {
+      const uri = vscode.Uri.parse(docUriStr);
+      const diags = vscode.languages.getDiagnostics(uri);
+      return diags.some(
+        (d) =>
+          d.severity === vscode.DiagnosticSeverity.Error &&
+          (d.message.includes(targetPkgName) ||
+            String(d.code) === '2307' ||
+            String(d.code) === '2305')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const linkAndVerifyReference = async (opts: {
+    workspaceRoot: string;
+    consumerPkgDir: string;
+    targetPkgName: string;
+    targetPkgDir?: string;
+    componentTag?: string;
+    componentRelFromSrc?: string;
+    documentUri?: string;
+  }) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredPm = cfg.get<'auto' | 'npm' | 'bun' | 'pnpm'>('packageManager', 'auto');
+    const pm = detectPackageManager(opts.workspaceRoot, configuredPm);
+    const versionSpec = getDependencyVersionSpec(pm);
+
+    const idx = workspaceCache.getIndexForPath(opts.workspaceRoot);
+    const targetPkgDir =
+      opts.targetPkgDir ?? idx?.packages.find((p) => p.name === opts.targetPkgName)?.absPath;
+
+    try {
+      const unresolvedInTs = hasTsModuleRecognitionError(opts.documentUri, opts.targetPkgName);
+      const health = ensureCrossPackageReferenceHealth({
+        workspaceRoot: opts.workspaceRoot,
+        consumerPkgDir: opts.consumerPkgDir,
+        targetPkgName: opts.targetPkgName,
+        targetPkgDir,
+        versionSpec,
+        componentRelFromSrc: opts.componentRelFromSrc,
+        forceInstallIfUnresolved: unresolvedInTs,
+      });
+
+      if (!health.needsInstall && health.actions.length === 0) {
+        // Already linked & healthy; schedule a discreet follow-up check in case TS reports a delayed error
+        if (opts.documentUri) {
+          setTimeout(() => {
+            if (hasTsModuleRecognitionError(opts.documentUri, opts.targetPkgName)) {
+              void runWorkspaceInstall(opts.workspaceRoot, pm).then(async (res) => {
+                if (res.ok) {
+                  try {
+                    await vscode.commands.executeCommand('typescript.restartTsServer');
+                  } catch {
+                    // ignore if TS extension command unavailable
+                  }
+                  vscode.window.setStatusBarMessage(
+                    `$(check) lit-nx: Referencias actualizadas para ${opts.targetPkgName}`,
+                    4000
+                  );
+                }
+              });
+            }
+          }, 1200);
+        }
+        return;
+      }
+
+      if (!health.needsInstall) {
+        const refreshed = workspaceCache.refreshRoot(opts.workspaceRoot);
+        syncDiagnosticsAndStatus();
+        if (refreshed && DependencyGraphPanel.current) {
+          DependencyGraphPanel.current.update(refreshed);
+        }
+        vscode.window.setStatusBarMessage(
+          `$(check) lit-nx: ${opts.componentTag ? `<${opts.componentTag}>` : opts.targetPkgName} verificado`,
+          3500
+        );
+        return;
+      }
+
+      await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Window,
+          title: `lit-nx: Enlazando ${opts.targetPkgName} (${pm} install)...`,
+        },
+        async () => {
+          const res = await runWorkspaceInstall(opts.workspaceRoot, pm);
+          const refreshed = workspaceCache.refreshRoot(opts.workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+
+          if (res.ok) {
+            if (!health.symlinkValidBefore || health.targetEntryUpdated || unresolvedInTs) {
+              try {
+                await vscode.commands.executeCommand('typescript.restartTsServer');
+              } catch {
+                // ignore if TS extension is not active
+              }
+            }
+            const label = opts.componentTag
+              ? `<${opts.componentTag}> (${opts.targetPkgName})`
+              : opts.targetPkgName;
+            vscode.window.setStatusBarMessage(
+              `$(check) lit-nx: ${label} registrado y enlazado`,
+              4500
+            );
+          } else {
+            void vscode.window.showWarningMessage(
+              `lit-nx registró "${opts.targetPkgName}" en package.json, pero "${res.command}" falló: ${res.stderr.trim() || 'ver terminal'}`
+            );
+          }
+        }
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `lit-nx: Error enlazando ${opts.targetPkgName}: ${(err as Error).message}`
+      );
+    }
+  };
+
   // Link workspace dependency command (invoked ONLY on completion accept or QuickFix)
   context.subscriptions.push(
     vscode.commands.registerCommand(
       LINK_DEPENDENCY_COMMAND,
       async (consumerPkgDir?: string, targetPkgName?: string, workspaceRoot?: string) => {
         if (!consumerPkgDir || !targetPkgName || !workspaceRoot) return;
-
-        const cfg = vscode.workspace.getConfiguration('litNx');
-        const configuredPm = cfg.get<'auto' | 'npm' | 'bun' | 'pnpm'>('packageManager', 'auto');
-        const pm = detectPackageManager(workspaceRoot, configuredPm);
-        const versionSpec = getDependencyVersionSpec(pm);
-
-        try {
-          const added = addDependencyToPackageJson(consumerPkgDir, targetPkgName, versionSpec);
-          if (!added.changed) {
-            return;
-          }
-
-          await vscode.window.withProgress(
-            {
-              location: vscode.ProgressLocation.Window,
-              title: `lit-nx: Enlazando ${targetPkgName} (${pm} install)...`,
-            },
-            async () => {
-              const res = await runWorkspaceInstall(workspaceRoot, pm);
-              const refreshed = workspaceCache.refreshRoot(workspaceRoot);
-              updateStatusBar();
-              if (refreshed && DependencyGraphPanel.current) {
-                DependencyGraphPanel.current.update(refreshed);
-              }
-
-              if (res.ok) {
-                vscode.window.setStatusBarMessage(
-                  `$(check) lit-nx: ${targetPkgName} agregado y enlazado`,
-                  4500
-                );
-              } else {
-                void vscode.window.showWarningMessage(
-                  `lit-nx agregó "${targetPkgName}" en package.json, pero "${res.command}" falló: ${res.stderr.trim() || 'ver terminal'}`
-                );
-              }
-            }
-          );
-        } catch (err) {
-          void vscode.window.showErrorMessage(
-            `lit-nx: Error enlazando ${targetPkgName}: ${(err as Error).message}`
-          );
-        }
+        await linkAndVerifyReference({
+          workspaceRoot,
+          consumerPkgDir,
+          targetPkgName,
+        });
+      }
+    ),
+    vscode.commands.registerCommand(
+      LINK_COMPONENT_COMMAND,
+      async (payload?: {
+        documentUri?: string;
+        workspaceRoot?: string;
+        consumerPkgDir?: string;
+        targetPkgName?: string;
+        targetPkgDir?: string;
+        componentTag?: string;
+        componentRelFromSrc?: string;
+      }) => {
+        if (!payload?.workspaceRoot || !payload.consumerPkgDir || !payload.targetPkgName) return;
+        await linkAndVerifyReference({
+          workspaceRoot: payload.workspaceRoot,
+          consumerPkgDir: payload.consumerPkgDir,
+          targetPkgName: payload.targetPkgName,
+          targetPkgDir: payload.targetPkgDir,
+          componentTag: payload.componentTag,
+          componentRelFromSrc: payload.componentRelFromSrc,
+          documentUri: payload.documentUri,
+        });
       }
     )
   );
 
   // 2. Explorer context menu: create Lit module (`lit-nx module`) & component (`lit-nx component`)
-  const scaffoldComponentDirect = async (targetDir: string, tag: string) => {
+  const scaffoldComponentDirect = async (
+    targetDir: string,
+    tag: string,
+    autoRename = false
+  ): Promise<string | null> => {
     const cfg = vscode.workspace.getConfiguration('litNx');
     const configuredCliPath = cfg.get<string>('cliPath', '');
-    const exportFromIndex = cfg.get<boolean>('exportComponentInIndex', true);
+    const exportSetting = cfg.get<boolean>('exportComponentInIndex', true);
     const workspaceRoot = findWorkspaceRoot(targetDir);
+    const idx = workspaceCache.getIndexForPath(targetDir);
+    const containingPkg = idx ? findContainingPackage(idx, targetDir) : null;
+    // Page modules (`page-*`) should only expose their entry component, not internal sub-components
+    const exportFromIndex =
+      exportSetting && !Boolean(containingPkg?.folderName.startsWith('page-'));
+    let createdTag: string | null = null;
 
     await vscode.window.withProgress(
       {
@@ -225,7 +467,9 @@ export function activate(context: vscode.ExtensionContext): void {
             targetDir,
             tag,
             exportFromIndex,
+            autoRename,
           });
+          createdTag = res.component.spec.tag;
 
           const viewAbs = path.join(res.component.targetDir, res.component.spec.viewFile);
           if (fs.existsSync(viewAbs)) {
@@ -234,7 +478,9 @@ export function activate(context: vscode.ExtensionContext): void {
           }
 
           vscode.window.setStatusBarMessage(
-            `$(check) lit-nx: <${res.component.spec.tag}> creado (${res.component.files.length} archivos)`,
+            res.component.renamedFrom
+              ? `$(check) lit-nx: <${res.component.renamedFrom}> → <${res.component.spec.tag}> creado por ID jerárquico`
+              : `$(check) lit-nx: <${res.component.spec.tag}> creado (${res.component.files.length} archivos)`,
             5000
           );
         } catch (err) {
@@ -244,11 +490,15 @@ export function activate(context: vscode.ExtensionContext): void {
         }
       }
     );
+
+    return createdTag;
   };
 
-  const createComponentInDir = async (targetDir: string) => {
+  const createComponentInDir = async (targetDir: string, initialValue = '') => {
+    const idx = workspaceCache.getIndexForPath(targetDir);
     const tag = await vscode.window.showInputBox({
       title: 'lit-nx: Nuevo componente Lit',
+      value: initialValue,
       prompt: 'Tag del custom element (generará <prefijo-nombre>.ts, <prefijo.nombre>.ts y .css)',
       placeHolder: 'ui-login-card',
       validateInput: (val) => {
@@ -257,23 +507,776 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!VALID_TAG_REGEX.test(clean)) {
           return 'Debe estar en minúsculas y contener al menos un guion (ej. ui-card o page-login).';
         }
+        if (idx) {
+          const dup = findDuplicateComponentTag(idx, clean, targetDir);
+          if (dup.duplicate && dup.existing && dup.suggestedTag) {
+            return {
+              message: `"<${clean}>" ya está registrado en ${dup.existing.packageName}. Al confirmar podrás usar la jerarquía propuesta: "<${dup.suggestedTag}>".`,
+              severity: vscode.InputBoxValidationSeverity.Warning,
+            };
+          }
+        }
         return null;
       },
     });
 
     if (!tag) return;
-    await scaffoldComponentDirect(targetDir, tag.trim().toLowerCase());
+    const cleanTag = tag.trim().toLowerCase();
+
+    if (idx) {
+      const dup = findDuplicateComponentTag(idx, cleanTag, targetDir);
+      if (dup.duplicate && dup.existing && dup.suggestedTag) {
+        const choice = await vscode.window.showQuickPick(
+          [
+            {
+              label: `$(sparkle) Usar jerarquía propuesta: <${dup.suggestedTag}>`,
+              description: 'Recomendado',
+              detail: `<${cleanTag}> ya existe en ${dup.existing.packageName} (${dup.existing.packageRelPath}).`,
+              action: 'hierarchy' as const,
+            },
+            {
+              label: '$(edit) Escribir otro nombre...',
+              action: 'rename' as const,
+            },
+          ],
+          {
+            title: `lit-nx: "<${cleanTag}>" ya está registrado en el proyecto`,
+            placeHolder: 'Elige cómo resolver el conflicto de nombre',
+          }
+        );
+        if (!choice) return;
+        if (choice.action === 'rename') {
+          await createComponentInDir(targetDir, dup.suggestedTag);
+          return;
+        }
+        await scaffoldComponentDirect(targetDir, cleanTag, true);
+        return;
+      }
+    }
+
+    await scaffoldComponentDirect(targetDir, cleanTag);
   };
+
+  const applyWorkspaceFix = async (
+    workspaceRoot: string,
+    strategy: 'standardize-base' | 'override-packages'
+  ) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `lit-nx: Reparando configuración (${strategy})...`,
+      },
+      async () => {
+        try {
+          const res = await runLitNxDoctorFixCli({
+            configuredCliPath,
+            workspaceRoot,
+            strategy,
+          });
+          const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: ${res.fix.files.length} archivo(s) actualizados (${res.fix.afterErrors} err restantes)`,
+            5000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: Error reparando configuración: ${(err as Error).message}`
+          );
+        }
+      }
+    );
+  };
+
+  const applyPackageModeConversion = async (
+    workspaceRoot: string,
+    packageSelector: string,
+    targetMode: PackageMode
+  ) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `lit-nx: Configurando ${packageSelector} como ${targetMode}...`,
+      },
+      async () => {
+        try {
+          const res = await runLitNxModeCli({
+            configuredCliPath,
+            workspaceRoot,
+            packageSelector,
+            targetMode,
+          });
+          const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: ${res.result.packageName} ahora es librería ${targetMode === 'external' ? 'externa (compilable)' : 'interna'}`,
+            5000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: No se pudo cambiar el modo de ${packageSelector}: ${(err as Error).message}`
+          );
+        }
+      }
+    );
+  };
+
+  const runDiagnoseFlow = async (workspaceRootOverride?: string) => {
+    const idx = workspaceRootOverride
+      ? workspaceCache.refreshRoot(workspaceRootOverride)
+      : workspaceCache.refreshAll();
+    syncDiagnosticsAndStatus();
+    if (!idx) {
+      void vscode.window.showWarningMessage(
+        'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+      );
+      return;
+    }
+
+    if (idx.configIssues.length === 0) {
+      void vscode.window.showInformationMessage(
+        `lit-nx: Sin incongruencias de configuración (${idx.packages.length} paquetes alineados).`
+      );
+      return;
+    }
+
+    const counts = summarizeConfigIssues(idx.configIssues);
+    const pick = await vscode.window.showQuickPick(
+      [
+        {
+          label: '$(wrench) Estandarizar tsconfig.base.json (base Lit) y alinear paquetes',
+          description: 'Recomendado',
+          detail: `Resuelve ${counts.errors} error(es) y ${counts.warnings} aviso(s): limpia flags de emit en la base y alinea cada módulo según su modo.`,
+          action: 'standardize-base' as const,
+        },
+        {
+          label: '$(file-code) Corregir solo los paquetes sin tocar tsconfig.base.json',
+          description: 'Sin modificar la raíz',
+          detail: 'Añade overrides defensivos en cada paquete manteniendo intacto tsconfig.base.json.',
+          action: 'override-packages' as const,
+        },
+        {
+          label: '$(arrow-swap) Cambiar modo de un módulo específico (interno ↔ externo)',
+          description: 'Conversión individual',
+          detail: 'Elige un paquete para configurarlo como librería interna o externa compilable.',
+          action: 'change-mode' as const,
+        },
+        ...idx.configIssues.slice(0, 6).map((iss) => ({
+          label: `${iss.severity === 'error' ? '$(error)' : '$(warning)'} ${iss.relativePath}`,
+          description: iss.code,
+          detail: iss.message,
+          action: 'open-file' as const,
+          filePath: iss.filePath,
+        })),
+      ],
+      {
+        title: `lit-nx: Diagnóstico (${counts.errors} err · ${counts.warnings} avisos)`,
+        placeHolder: 'Selecciona una opción de solución o abre un archivo afectado',
+      }
+    );
+
+    if (!pick) return;
+    if (pick.action === 'standardize-base' || pick.action === 'override-packages') {
+      await applyWorkspaceFix(idx.workspaceRoot, pick.action);
+    } else if (pick.action === 'change-mode') {
+      await runChangeModuleModeFlow(idx);
+    } else if (pick.action === 'open-file' && 'filePath' in pick && fs.existsSync(pick.filePath)) {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(pick.filePath));
+      await vscode.window.showTextDocument(doc);
+    }
+  };
+
+  const runChangeModuleModeFlow = async (idx: WorkspaceIndex, preselectedPkgName?: string) => {
+    let targetPkg = preselectedPkgName
+      ? idx.packages.find((p) => p.name === preselectedPkgName || p.folderName === preselectedPkgName)
+      : undefined;
+
+    if (!targetPkg) {
+      if (idx.packages.length === 0) {
+        void vscode.window.showWarningMessage('lit-nx: No hay paquetes en este workspace.');
+        return;
+      }
+      const pickedPkg = await vscode.window.showQuickPick(
+        idx.packages.map((p) => ({
+          label: p.name,
+          description: `[${p.mode}] ${p.relativePath}`,
+          detail: p.description || undefined,
+          pkg: p,
+        })),
+        {
+          title: 'lit-nx: Cambiar modo de módulo (1/2)',
+          placeHolder: 'Selecciona el paquete que deseas configurar',
+        }
+      );
+      if (!pickedPkg) return;
+      targetPkg = pickedPkg.pkg;
+    }
+
+    const pickedMode = await vscode.window.showQuickPick(MODULE_MODE_PICKS, {
+      title: `lit-nx: Modo para ${targetPkg.name} (actual: ${targetPkg.mode})`,
+      placeHolder: 'Selecciona si el módulo será librería interna o externa compilable',
+    });
+    if (!pickedMode) return;
+
+    await applyPackageModeConversion(idx.workspaceRoot, targetPkg.name, pickedMode.value);
+  };
+
+  const applyViteTemplateSync = async (workspaceRoot: string, packages?: string[]) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: 'lit-nx: Sincronizando vite.template.ts en módulos...',
+      },
+      async () => {
+        try {
+          const res = await runLitNxViteTemplateSyncCli({
+            configuredCliPath,
+            workspaceRoot,
+            packages,
+          });
+          const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+          const changed = res.sync.updatedCount + res.sync.createdCount;
+          vscode.window.setStatusBarMessage(
+            changed > 0
+              ? `$(check) lit-nx: vite.template.ts aplicado en ${changed} módulo(s)`
+              : '$(check) lit-nx: Todos los módulos ya estaban al día con vite.template.ts',
+            5000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: No se pudo sincronizar vite.template.ts: ${(err as Error).message}`
+          );
+        }
+      }
+    );
+  };
+
+  const applyViteTemplateInit = async (workspaceRoot: string, fromPackage?: string) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+    try {
+      const res = await runLitNxViteTemplateInitCli({
+        configuredCliPath,
+        workspaceRoot,
+        fromPackage,
+        force: true,
+      });
+      const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+      syncDiagnosticsAndStatus();
+      if (refreshed && DependencyGraphPanel.current) {
+        DependencyGraphPanel.current.update(refreshed);
+      }
+      if (fs.existsSync(res.template.filePath)) {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(res.template.filePath));
+        await vscode.window.showTextDocument(doc);
+      }
+      vscode.window.setStatusBarMessage(
+        `$(check) lit-nx: ${res.template.relativePath} ${res.template.action === 'created' ? 'creado' : 'actualizado'}`,
+        5000
+      );
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `lit-nx: No se pudo crear vite.template.ts: ${(err as Error).message}`
+      );
+    }
+  };
+
+  const runInitViteTemplateFlow = async (idx: WorkspaceIndex, fromPackage?: string) => {
+    if (fromPackage) {
+      await applyViteTemplateInit(idx.workspaceRoot, fromPackage);
+      return;
+    }
+
+    const pick = await vscode.window.showQuickPick(
+      [
+        {
+          label: '$(new-file) Crear vite.template.ts base limpio',
+          description: 'Plantilla estándar sin plugins extra',
+          action: 'default' as const,
+        },
+        ...(idx.packages.length > 0
+          ? [
+              {
+                label: '$(copy) Copiar desde el vite.config.ts de un módulo existente...',
+                description: 'Recomendado si ya tienes plugins configurados',
+                action: 'from-pkg' as const,
+              },
+            ]
+          : []),
+      ],
+      {
+        title: 'lit-nx: Crear / actualizar vite.template.ts',
+        placeHolder: 'Elige cómo inicializar vite.template.ts en la raíz',
+      }
+    );
+    if (!pick) return;
+
+    if (pick.action === 'default') {
+      await applyViteTemplateInit(idx.workspaceRoot);
+      return;
+    }
+
+    const pickedPkg = await vscode.window.showQuickPick(
+      idx.packages.map((p) => ({
+        label: p.name,
+        description: `${p.relativePath}/vite.config.ts`,
+        pkg: p,
+      })),
+      { placeHolder: 'Selecciona el módulo cuyo vite.config.ts usar como plantilla' }
+    );
+    if (!pickedPkg) return;
+    await applyViteTemplateInit(idx.workspaceRoot, pickedPkg.pkg.name);
+  };
+
+  const runSyncViteTemplateFlow = async (workspaceRootOverride?: string) => {
+    const idx = workspaceRootOverride
+      ? workspaceCache.refreshRoot(workspaceRootOverride)
+      : workspaceCache.refreshAll();
+    syncDiagnosticsAndStatus();
+    if (!idx) {
+      void vscode.window.showWarningMessage(
+        'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+      );
+      return;
+    }
+
+    if (!idx.viteTemplateExists) {
+      await runInitViteTemplateFlow(idx);
+      return;
+    }
+
+    const pick = await vscode.window.showQuickPick(
+      [
+        {
+          label: `$(sync) Sincronizar todos los módulos (${idx.packagesDir}/*)`,
+          description:
+            idx.viteTemplateOutdatedCount > 0
+              ? `${idx.viteTemplateOutdatedCount} desactualizado(s)`
+              : 'Al día',
+          detail: 'Actualiza vite.config.ts preservando build.lib en librerías externas.',
+          action: 'sync-all' as const,
+        },
+        {
+          label: '$(checklist) Elegir módulos específicos a actualizar...',
+          description: 'Selección múltiple',
+          detail: 'Escoge manualmente qué módulos recibirán vite.template.ts.',
+          action: 'sync-select' as const,
+        },
+        {
+          label: '$(edit) Abrir vite.template.ts',
+          description: path.basename(idx.viteTemplatePath),
+          action: 'open' as const,
+        },
+        {
+          label: '$(copy) Reemplazar vite.template.ts desde un módulo existente...',
+          action: 'init-from-pkg' as const,
+        },
+      ],
+      {
+        title: 'lit-nx: Plantilla vite.template.ts',
+        placeHolder: 'Selecciona una acción',
+      }
+    );
+
+    if (!pick) return;
+    if (pick.action === 'sync-all') {
+      await applyViteTemplateSync(idx.workspaceRoot);
+    } else if (pick.action === 'sync-select') {
+      const cleanApps = idx.appsDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const candidates = idx.packages.filter(
+        (p) => !cleanApps || (p.relativePath !== cleanApps && !p.relativePath.startsWith(`${cleanApps}/`))
+      );
+      const picked = await vscode.window.showQuickPick(
+        candidates.map((p) => ({
+          label: p.name,
+          description: `[${p.mode}] ${p.relativePath}`,
+          picked: true,
+        })),
+        {
+          canPickMany: true,
+          title: 'lit-nx: Selecciona módulos a sincronizar',
+          placeHolder: 'Marca los módulos cuyo vite.config.ts deseas actualizar',
+        }
+      );
+      if (!picked || picked.length === 0) return;
+      await applyViteTemplateSync(
+        idx.workspaceRoot,
+        picked.map((p) => p.label)
+      );
+    } else if (pick.action === 'open') {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(idx.viteTemplatePath));
+      await vscode.window.showTextDocument(doc);
+    } else if (pick.action === 'init-from-pkg') {
+      await runInitViteTemplateFlow(idx);
+    }
+  };
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('litNx.syncViteTemplate', async (uri?: vscode.Uri) => {
+      const idx =
+        uri?.scheme === 'file'
+          ? workspaceCache.getIndexForPath(uri.fsPath)
+          : workspaceCache.getActiveIndex();
+      await runSyncViteTemplateFlow(idx?.workspaceRoot);
+    }),
+    vscode.commands.registerCommand('litNx.initViteTemplate', async (uri?: vscode.Uri) => {
+      const idx =
+        uri?.scheme === 'file'
+          ? workspaceCache.getIndexForPath(uri.fsPath)
+          : workspaceCache.getActiveIndex();
+      if (!idx) {
+        void vscode.window.showWarningMessage(
+          'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+        );
+        return;
+      }
+      const containing = uri?.scheme === 'file' ? findContainingPackage(idx, uri.fsPath) : null;
+      await runInitViteTemplateFlow(idx, containing?.name);
+    }),
+    vscode.workspace.onDidSaveTextDocument(async (doc) => {
+      if (doc.uri.scheme !== 'file') return;
+      const autoSync = vscode.workspace
+        .getConfiguration('litNx')
+        .get<boolean>('autoSyncViteTemplateOnSave', false);
+      if (!autoSync) return;
+      const idx = workspaceCache.getIndexForPath(doc.uri.fsPath);
+      if (!idx) return;
+      if (path.resolve(doc.uri.fsPath) === path.resolve(idx.viteTemplatePath)) {
+        await applyViteTemplateSync(idx.workspaceRoot);
+      }
+    })
+  );
+
+  const applyComponentMigration = async (
+    workspaceRoot: string,
+    target: string | undefined,
+    renameFiles: boolean,
+    all = false
+  ) => {
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: 'lit-nx: Migrando componente(s) y actualizando referencias en todo el proyecto...',
+      },
+      async () => {
+        try {
+          const res = await runLitNxMigrateCli({
+            configuredCliPath,
+            workspaceRoot,
+            target,
+            all,
+            renameFiles,
+            dryRun: false,
+          });
+          const refreshed = workspaceCache.refreshRoot(workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+          if (res.migration.totalComponents === 0) {
+            vscode.window.setStatusBarMessage(
+              '$(check) lit-nx: El componente ya tenía ID jerárquico.',
+              4000
+            );
+            return;
+          }
+          const summary =
+            res.migration.migrations.length === 1
+              ? `<${res.migration.migrations[0].oldTag}> → <${res.migration.migrations[0].newTag}>`
+              : `${res.migration.totalComponents} componentes`;
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: Migrado ${summary} (${res.migration.totalReplacements} refs en ${res.migration.totalFilesAffected} archivo(s))`,
+            6000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: Error migrando componente: ${(err as Error).message}`
+          );
+        }
+      }
+    );
+  };
+
+  const runMigrateComponentFlow = async (uri?: vscode.Uri) => {
+    const idx =
+      uri?.scheme === 'file'
+        ? workspaceCache.getIndexForPath(uri.fsPath)
+        : workspaceCache.getActiveIndex();
+    if (!idx) {
+      void vscode.window.showWarningMessage(
+        'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+      );
+      return;
+    }
+
+    let target: string | undefined;
+    let migrateAll = false;
+
+    if (uri?.scheme === 'file') {
+      const rel = path.relative(idx.workspaceRoot, uri.fsPath).replace(/\\/g, '/');
+      target = rel;
+    } else {
+      const allComponents = idx.packages.flatMap((p) => p.components);
+      const picked = await vscode.window.showQuickPick(
+        [
+          ...allComponents.map((c) => ({
+            label: `<${c.tag}>`,
+            description: `${c.packageName} · ${path.relative(idx.workspaceRoot, c.filePath).replace(/\\/g, '/')}`,
+            target: path.relative(idx.workspaceRoot, c.filePath).replace(/\\/g, '/'),
+            all: false,
+          })),
+          ...idx.packages.map((p) => ({
+            label: `$(folder) Todo el módulo ${p.name}`,
+            description: `${p.components.length} componente(s) en ${p.relativePath}`,
+            target: p.name,
+            all: false,
+          })),
+          {
+            label: '$(globe) Todos los componentes pendientes del workspace',
+            description: 'Migración global a IDs jerárquicos cortos',
+            target: undefined,
+            all: true,
+          },
+        ],
+        {
+          title: 'lit-nx: Migrar componente a ID jerárquico (1/2)',
+          placeHolder: 'Selecciona un componente, un módulo o todo el workspace',
+        }
+      );
+      if (!picked) return;
+      target = picked.target;
+      migrateAll = picked.all;
+    }
+
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+
+    let dryRes;
+    try {
+      dryRes = await runLitNxMigrateCli({
+        configuredCliPath,
+        workspaceRoot: idx.workspaceRoot,
+        target,
+        all: migrateAll,
+        dryRun: true,
+      });
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `lit-nx: No se pudo calcular la migración: ${(err as Error).message}`
+      );
+      return;
+    }
+
+    if (dryRes.migration.totalComponents === 0) {
+      void vscode.window.showInformationMessage(
+        'lit-nx: No hay componentes pendientes por migrar en esta selección.'
+      );
+      return;
+    }
+
+    const previewSummary =
+      dryRes.migration.migrations.length === 1
+        ? `<${dryRes.migration.migrations[0].oldTag}> → <${dryRes.migration.migrations[0].newTag}>`
+        : `${dryRes.migration.totalComponents} componentes`;
+
+    const choice = await vscode.window.showQuickPick(
+      [
+        {
+          label: `$(sparkle) Migrar tag y actualizar referencias en todo el proyecto`,
+          description: 'Recomendado',
+          detail: `${previewSummary} · ${dryRes.migration.totalReplacements} referencia(s) en ${dryRes.migration.totalFilesAffected} archivo(s). Mantiene los nombres de archivo.`,
+          renameFiles: false,
+        },
+        {
+          label: `$(files) Migrar tag + referencias + renombrar archivos de la terna`,
+          description: 'Tag + archivos',
+          detail: `${previewSummary} · Actualiza referencias globales, renombra .ts/.logic.ts/.css y actualiza src/index.ts.`,
+          renameFiles: true,
+        },
+      ],
+      {
+        title: `lit-nx: Confirmar migración (${previewSummary})`,
+        placeHolder: 'Elige cómo aplicar la migración en el workspace',
+      }
+    );
+
+    if (!choice) return;
+    await applyComponentMigration(idx.workspaceRoot, target, choice.renameFiles, migrateAll);
+  };
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      MIGRATE_COMPONENT_DIRECT_COMMAND,
+      async (workspaceRoot?: string, target?: string, renameFiles = false) => {
+        if (!workspaceRoot || !target) return;
+        await applyComponentMigration(workspaceRoot, target, Boolean(renameFiles), false);
+      }
+    ),
+    vscode.commands.registerCommand(
+      'litNx.migrateComponent',
+      async (arg?: vscode.Uri | ModuleComponentTreeItem) => {
+        if (arg instanceof ModuleComponentTreeItem) {
+          await runMigrateComponentFlow(vscode.Uri.file(arg.component.filePath));
+          return;
+        }
+        await runMigrateComponentFlow(arg);
+      }
+    ),
+    vscode.commands.registerCommand('litNx.exposeComponent', (item?: ModuleComponentTreeItem) => {
+      if (!(item instanceof ModuleComponentTreeItem)) return;
+      const res = setComponentExportedInIndex(
+        item.pkg.absPath,
+        item.component.relFromSrc,
+        true
+      );
+      const root = findWorkspaceRoot(item.pkg.absPath);
+      if (root) workspaceCache.refreshRoot(root);
+      syncDiagnosticsAndStatus();
+      if (res.changed) {
+        vscode.window.setStatusBarMessage(
+          `$(eye) lit-nx: <${item.component.tag}> expuesto en ${item.pkg.relativePath}/src/index.ts`,
+          4000
+        );
+      }
+    }),
+    vscode.commands.registerCommand('litNx.hideComponent', (item?: ModuleComponentTreeItem) => {
+      if (!(item instanceof ModuleComponentTreeItem)) return;
+      const res = setComponentExportedInIndex(
+        item.pkg.absPath,
+        item.component.relFromSrc,
+        false
+      );
+      const root = findWorkspaceRoot(item.pkg.absPath);
+      if (root) workspaceCache.refreshRoot(root);
+      syncDiagnosticsAndStatus();
+      if (res.changed) {
+        vscode.window.setStatusBarMessage(
+          `$(eye-closed) lit-nx: <${item.component.tag}> ocultado de ${item.pkg.relativePath}/src/index.ts`,
+          4000
+        );
+      }
+    }),
+    vscode.commands.registerCommand('litNx.selectSidebarModule', async () => {
+      const idx = workspaceCache.refreshAll();
+      if (!idx || idx.packages.length === 0) {
+        void vscode.window.showWarningMessage('lit-nx: No hay módulos en este workspace.');
+        return;
+      }
+      const picked = await vscode.window.showQuickPick(
+        idx.packages.map((p) => {
+          const exp = p.components.filter((c) => c.exportedFromEntry).length;
+          return {
+            label: p.name,
+            description: `${exp}/${p.components.length} expuestos · ${p.relativePath}`,
+            pkg: p,
+          };
+        }),
+        {
+          title: 'lit-nx: Seleccionar módulo activo',
+          placeHolder: 'Elige el módulo para gestionar la exposición de sus componentes',
+        }
+      );
+      if (!picked) return;
+      moduleComponentsProvider.setPinnedPackage(picked.pkg.absPath);
+    }),
+    vscode.commands.registerCommand('litNx.createComponentInActiveModule', async () => {
+      const active = moduleComponentsProvider.resolveActivePackage();
+      if (!active) {
+        void vscode.window.showWarningMessage('lit-nx: No hay un módulo activo en el workspace.');
+        return;
+      }
+      await createComponentInDir(path.join(active.pkg.absPath, 'src'));
+    }),
+    vscode.commands.registerCommand(
+      'litNx.openPackageJsonFromCatalog',
+      async (item?: CatalogPackageTreeItem) => {
+        if (!(item instanceof CatalogPackageTreeItem)) return;
+        const pkgJson = path.join(item.pkg.absPath, 'package.json');
+        if (fs.existsSync(pkgJson)) {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(pkgJson));
+          await vscode.window.showTextDocument(doc);
+        }
+      }
+    ),
+    vscode.commands.registerCommand(
+      'litNx.openPackageEntryFromCatalog',
+      async (item?: CatalogPackageTreeItem) => {
+        if (!(item instanceof CatalogPackageTreeItem) || !item.pkg.entryPoint) return;
+        if (fs.existsSync(item.pkg.entryPoint)) {
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(item.pkg.entryPoint));
+          await vscode.window.showTextDocument(doc);
+        }
+      }
+    )
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      FIX_WORKSPACE_COMMAND,
+      async (workspaceRoot?: string, strategy?: 'standardize-base' | 'override-packages') => {
+        if (!workspaceRoot || !strategy) return;
+        await applyWorkspaceFix(workspaceRoot, strategy);
+      }
+    ),
+    vscode.commands.registerCommand(
+      CONVERT_MODE_DIRECT_COMMAND,
+      async (workspaceRoot?: string, packageName?: string, targetMode?: PackageMode) => {
+        if (!workspaceRoot || !packageName || !targetMode) return;
+        await applyPackageModeConversion(workspaceRoot, packageName, targetMode);
+      }
+    ),
+    vscode.commands.registerCommand('litNx.diagnoseWorkspace', async () => {
+      await runDiagnoseFlow();
+    }),
+    vscode.commands.registerCommand('litNx.changeModuleMode', async (uri?: vscode.Uri) => {
+      const idx =
+        uri?.scheme === 'file'
+          ? workspaceCache.getIndexForPath(uri.fsPath)
+          : workspaceCache.getActiveIndex();
+      if (!idx) {
+        void vscode.window.showWarningMessage(
+          'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+        );
+        return;
+      }
+      const containing = uri?.scheme === 'file' ? findContainingPackage(idx, uri.fsPath) : null;
+      await runChangeModuleModeFlow(idx, containing?.name);
+    })
+  );
 
   const createModuleInDir = async (workspaceRoot: string, targetParentDir: string) => {
     const pickedType = await vscode.window.showQuickPick(MODULE_TYPE_PICKS, {
-      title: 'lit-nx: Nuevo módulo (1/3)',
+      title: 'lit-nx: Nuevo módulo (1/4)',
       placeHolder: `Selecciona el prefijo/tipo del módulo en "${targetParentDir}/"`,
     });
     if (!pickedType) return;
 
+    const pickedMode = await vscode.window.showQuickPick(MODULE_MODE_PICKS, {
+      title: 'lit-nx: Nuevo módulo (2/4)',
+      placeHolder: 'Selecciona el modo del paquete (interno o librería externa compilable)',
+    });
+    if (!pickedMode) return;
+
     const rawName = await vscode.window.showInputBox({
-      title: 'lit-nx: Nuevo módulo (2/3)',
+      title: 'lit-nx: Nuevo módulo (3/4)',
       prompt:
         pickedType.value === 'custom'
           ? `Nombre libre de la carpeta en ${targetParentDir}/ (ej. admin o registro-vehiculos)`
@@ -291,7 +1294,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!rawName) return;
 
     const description = await vscode.window.showInputBox({
-      title: 'lit-nx: Nuevo módulo (3/3)',
+      title: 'lit-nx: Nuevo módulo (4/4)',
       prompt: 'Descripción corta del módulo (opcional, Enter para omitir)',
       placeHolder: 'Pantalla de acceso de usuarios',
     });
@@ -303,7 +1306,7 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Window,
-        title: `lit-nx: Creando módulo "${rawName.trim().toLowerCase()}"...`,
+        title: `lit-nx: Creando módulo "${rawName.trim().toLowerCase()}" (${pickedMode.value})...`,
       },
       async () => {
         try {
@@ -312,12 +1315,13 @@ export function activate(context: vscode.ExtensionContext): void {
             workspaceRoot,
             name: rawName.trim().toLowerCase(),
             type: pickedType.value,
+            mode: pickedMode.value,
             description: description.trim() || undefined,
             targetParentDir,
           });
 
           const refreshed = workspaceCache.refreshRoot(workspaceRoot);
-          updateStatusBar();
+          syncDiagnosticsAndStatus();
           if (refreshed && DependencyGraphPanel.current) {
             DependencyGraphPanel.current.update(refreshed);
           }
@@ -333,9 +1337,19 @@ export function activate(context: vscode.ExtensionContext): void {
           }
 
           vscode.window.setStatusBarMessage(
-            `$(check) lit-nx: módulo ${res.module.packageName} creado en ${res.module.relativeModuleDir}`,
+            `$(check) lit-nx: módulo ${res.module.packageName} [${res.module.mode}] creado en ${res.module.relativeModuleDir}`,
             5000
           );
+
+          if (res.module.warnings && res.module.warnings.length > 0) {
+            const action = await vscode.window.showWarningMessage(
+              `lit-nx: ${res.module.warnings[0]}`,
+              'Ver opciones de solución'
+            );
+            if (action) {
+              await runDiagnoseFlow(workspaceRoot);
+            }
+          }
         } catch (err) {
           void vscode.window.showErrorMessage(
             `lit-nx: No se pudo crear el módulo: ${(err as Error).message}`
@@ -443,7 +1457,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
         inFlightAutoFolders.add(absPath);
         try {
-          await scaffoldComponentDirect(check.targetDir, check.tag);
+          const dup = findDuplicateComponentTag(idx, check.tag, check.targetDir);
+          await scaffoldComponentDirect(check.targetDir, check.tag, dup.duplicate);
+          workspaceCache.refreshRoot(idx.workspaceRoot);
+          syncDiagnosticsAndStatus();
         } finally {
           inFlightAutoFolders.delete(absPath);
         }
@@ -464,11 +1481,21 @@ export function activate(context: vscode.ExtensionContext): void {
       DependencyGraphPanel.createOrShow(idx, {
         onRefresh: () => {
           const refreshed = workspaceCache.refreshRoot(idx.workspaceRoot);
-          updateStatusBar();
+          syncDiagnosticsAndStatus();
           return refreshed;
         },
         onCreateComponentInDir: (dir) => {
           void createComponentInDir(dir);
+        },
+        onChangeModuleMode: (packageName) => {
+          const current = workspaceCache.refreshRoot(idx.workspaceRoot) ?? idx;
+          void runChangeModuleModeFlow(current, packageName);
+        },
+        onDiagnoseWorkspace: () => {
+          void runDiagnoseFlow(idx.workspaceRoot);
+        },
+        onSyncViteTemplate: () => {
+          void runSyncViteTemplateFlow(idx.workspaceRoot);
         },
       });
     })
@@ -477,7 +1504,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('litNx.refreshWorkspace', () => {
       const idx = workspaceCache.refreshAll();
-      updateStatusBar();
+      syncDiagnosticsAndStatus();
       if (idx && DependencyGraphPanel.current) {
         DependencyGraphPanel.current.update(idx);
       }
@@ -491,7 +1518,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(() => updateStatusBar())
+    vscode.window.onDidChangeActiveTextEditor(() => syncDiagnosticsAndStatus())
   );
 }
 

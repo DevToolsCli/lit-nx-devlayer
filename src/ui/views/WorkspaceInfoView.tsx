@@ -52,9 +52,19 @@ export const WorkspaceInfoView: React.FC<{
         visiblePackages.map((pkg) => {
           const deps = pkg.internalDeps.length > 0 ? ` → ${pkg.internalDeps.join(', ')}` : '';
           const mark = ctx.currentPackage?.absPath === pkg.absPath ? ' ★' : '';
+          const modeLabel =
+            pkg.mode === 'external'
+              ? '[externo]'
+              : pkg.mode === 'incongruent'
+                ? '[⚠ incongruente]'
+                : '[interno]';
           return (
-            <Text key={pkg.absPath} wrap="truncate">
-              {trunc(`  • ${pkg.name}${mark} (${pkg.relativePath})${deps}`, cols)}
+            <Text
+              key={pkg.absPath}
+              color={pkg.mode === 'incongruent' ? 'yellow' : undefined}
+              wrap="truncate"
+            >
+              {trunc(`  • ${pkg.name}${mark} ${modeLabel} (${pkg.relativePath})${deps}`, cols)}
             </Text>
           );
         })

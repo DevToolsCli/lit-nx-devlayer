@@ -1,8 +1,8 @@
 {
   "name": "lit-nx-devlayer",
   "displayName": "Lit Nx DevLayer",
-  "description": "Smart cross-package import autocomplete with auto-linking, visual workspace dependency graph, and Lit component triplet generator backed by lit-nx CLI.",
-  "version": "0.2.0",
+  "description": "Smart @scope/@lit Lit component autocomplete, sidebar exposure manager, tsconfig/mode diagnostics, visual workspace dependency graph, and component triplet generator backed by lit-nx CLI.",
+  "version": "0.3.0",
   "publisher": "devtoolscli",
   "license": "MIT",
   "repository": {
@@ -31,13 +31,43 @@
     "workspaceContains:nx-lit.json",
     "onLanguage:typescript",
     "onLanguage:typescriptreact",
+    "onLanguage:json",
+    "onLanguage:jsonc",
     "onCommand:litNx.createModule",
     "onCommand:litNx.createComponent",
+    "onCommand:litNx.migrateComponent",
+    "onCommand:litNx.changeModuleMode",
+    "onCommand:litNx.diagnoseWorkspace",
+    "onCommand:litNx.syncViteTemplate",
+    "onCommand:litNx.initViteTemplate",
     "onCommand:litNx.openDependencyGraph",
-    "onCommand:litNx.linkWorkspaceDependency"
+    "onCommand:litNx.linkWorkspaceDependency",
+    "onView:litNx.moduleComponentsView",
+    "onView:litNx.workspaceCatalogView"
   ],
   "main": "./dist/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "litNxSidebar",
+          "title": "Lit Nx",
+          "icon": "media/lit-nx-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "litNxSidebar": [
+        {
+          "id": "litNx.moduleComponentsView",
+          "name": "Componentes del módulo"
+        },
+        {
+          "id": "litNx.workspaceCatalogView",
+          "name": "Proyecto (módulos y componentes)"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "litNx.createModule",
@@ -50,19 +80,82 @@
         "category": "lit-nx"
       },
       {
+        "command": "litNx.migrateComponent",
+        "title": "lit-nx: Migrar componente a ID jerárquico (actualiza referencias)...",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.changeModuleMode",
+        "title": "lit-nx: Cambiar modo del módulo (interno / externo)...",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.diagnoseWorkspace",
+        "title": "lit-nx: Diagnosticar y reparar configuración (tsconfig / modos)...",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.syncViteTemplate",
+        "title": "lit-nx: Sincronizar vite.template.ts en módulos...",
+        "category": "lit-nx"
+      },
+      {
+        "command": "litNx.initViteTemplate",
+        "title": "lit-nx: Crear / actualizar vite.template.ts...",
+        "category": "lit-nx"
+      },
+      {
         "command": "litNx.openDependencyGraph",
         "title": "lit-nx: Abrir grafo de dependencias",
-        "category": "lit-nx"
+        "category": "lit-nx",
+        "icon": "$(type-hierarchy)"
       },
       {
         "command": "litNx.refreshWorkspace",
         "title": "lit-nx: Refrescar índice del workspace",
-        "category": "lit-nx"
+        "category": "lit-nx",
+        "icon": "$(refresh)"
       },
       {
         "command": "litNx.linkWorkspaceDependency",
         "title": "lit-nx: Enlazar dependencia del workspace",
         "category": "lit-nx"
+      },
+      {
+        "command": "litNx.exposeComponent",
+        "title": "Exponer componente en src/index.ts",
+        "category": "lit-nx",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "litNx.hideComponent",
+        "title": "Ocultar componente (quitar de src/index.ts)",
+        "category": "lit-nx",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "litNx.selectSidebarModule",
+        "title": "Cambiar módulo activo...",
+        "category": "lit-nx",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "litNx.createComponentInActiveModule",
+        "title": "Nuevo componente Lit en este módulo...",
+        "category": "lit-nx",
+        "icon": "$(add)"
+      },
+      {
+        "command": "litNx.openPackageJsonFromCatalog",
+        "title": "Abrir package.json",
+        "category": "lit-nx",
+        "icon": "$(json)"
+      },
+      {
+        "command": "litNx.openPackageEntryFromCatalog",
+        "title": "Abrir src/index.ts",
+        "category": "lit-nx",
+        "icon": "$(go-to-file)"
       }
     ],
     "menus": {
@@ -76,11 +169,101 @@
           "command": "litNx.createComponent",
           "group": "navigation@10",
           "when": "resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+([\\\\/]|$)/"
+        },
+        {
+          "command": "litNx.changeModuleMode",
+          "group": "navigation@11",
+          "when": "explorerResourceIsFolder && resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+$/"
+        },
+        {
+          "command": "litNx.migrateComponent",
+          "group": "navigation@11",
+          "when": "resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+[\\\\/]src[\\\\/].*\\.ts$/"
+        },
+        {
+          "command": "litNx.syncViteTemplate",
+          "group": "navigation@12",
+          "when": "resourceFilename == 'vite.template.ts' || (explorerResourceIsFolder && !(resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+([\\\\/]|$)/))"
+        },
+        {
+          "command": "litNx.initViteTemplate",
+          "group": "navigation@12",
+          "when": "resourceFilename == 'vite.config.ts' && resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+[\\\\/]vite\\.config\\.ts$/"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "litNx.createComponentInActiveModule",
+          "when": "view == litNx.moduleComponentsView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "litNx.selectSidebarModule",
+          "when": "view == litNx.moduleComponentsView",
+          "group": "navigation@2"
+        },
+        {
+          "command": "litNx.refreshWorkspace",
+          "when": "view == litNx.moduleComponentsView",
+          "group": "navigation@3"
+        },
+        {
+          "command": "litNx.openDependencyGraph",
+          "when": "view == litNx.workspaceCatalogView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "litNx.refreshWorkspace",
+          "when": "view == litNx.workspaceCatalogView",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "litNx.exposeComponent",
+          "when": "view == litNx.moduleComponentsView && viewItem == litComponentPrivate",
+          "group": "inline@1"
+        },
+        {
+          "command": "litNx.hideComponent",
+          "when": "view == litNx.moduleComponentsView && viewItem == litComponentExposed",
+          "group": "inline@1"
+        },
+        {
+          "command": "litNx.migrateComponent",
+          "when": "view == litNx.moduleComponentsView && (viewItem == litComponentExposed || viewItem == litComponentPrivate)",
+          "group": "context@2"
+        },
+        {
+          "command": "litNx.openPackageEntryFromCatalog",
+          "when": "view == litNx.workspaceCatalogView && viewItem == litCatalogPackage",
+          "group": "inline@1"
+        },
+        {
+          "command": "litNx.openPackageJsonFromCatalog",
+          "when": "view == litNx.workspaceCatalogView && viewItem == litCatalogPackage",
+          "group": "inline@2"
         }
       ],
       "commandPalette": [
         {
           "command": "litNx.linkWorkspaceDependency",
+          "when": "false"
+        },
+        {
+          "command": "litNx.exposeComponent",
+          "when": "false"
+        },
+        {
+          "command": "litNx.hideComponent",
+          "when": "false"
+        },
+        {
+          "command": "litNx.openPackageJsonFromCatalog",
+          "when": "false"
+        },
+        {
+          "command": "litNx.openPackageEntryFromCatalog",
           "when": "false"
         }
       ]
@@ -113,6 +296,11 @@
           "type": "boolean",
           "default": true,
           "description": "Al crear una carpeta vacía con guion (ej. ui-card) dentro de packages/<módulo>/src/, genera automáticamente la terna del componente Lit con el mismo nombre."
+        },
+        "litNx.autoSyncViteTemplateOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Al guardar vite.template.ts en la raíz del workspace, sincroniza automáticamente vite.config.ts en los módulos (packages/*), preservando build.lib en librerías externas."
         }
       }
     }

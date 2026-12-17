@@ -16,6 +16,7 @@ export interface CliComponentResult {
     targetDir: string;
     files: Array<{ relativePath: string; absPath: string; action: string }>;
     exportedInIndex: string | null;
+    renamedFrom?: string;
   };
 }
 
@@ -24,6 +25,7 @@ export interface CliModuleResult {
   module: {
     packageName: string;
     folderName: string;
+    mode: 'internal' | 'external';
     moduleDir: string;
     relativeModuleDir: string;
     mainComponent: {
@@ -35,6 +37,80 @@ export interface CliModuleResult {
     };
     files: Array<{ relativePath: string; absPath: string; action: string }>;
     workspaceUpdated: boolean;
+    warnings?: string[];
+  };
+}
+
+export interface CliModeResult {
+  ok: true;
+  result: {
+    packageName: string;
+    relativePath: string;
+    previousMode: 'internal' | 'external' | 'incongruent';
+    targetMode: 'internal' | 'external';
+    files: Array<{ relativePath: string; absPath: string; action: string }>;
+    notes: string[];
+  };
+}
+
+export interface CliDoctorFixResult {
+  ok: true;
+  fix: {
+    strategy: 'standardize-base' | 'override-packages';
+    files: Array<{ relativePath: string; absPath: string; action: string }>;
+    beforeErrors: number;
+    beforeWarnings: number;
+    afterErrors: number;
+    afterWarnings: number;
+  };
+}
+
+export interface CliViteTemplateSyncResult {
+  ok: true;
+  sync: {
+    templatePath: string;
+    templateRelativePath: string;
+    files: Array<{ relativePath: string; absPath: string; action: string }>;
+    updatedCount: number;
+    createdCount: number;
+    skippedCount: number;
+  };
+}
+
+export interface CliViteTemplateInitResult {
+  ok: true;
+  template: {
+    filePath: string;
+    relativePath: string;
+    action: 'created' | 'updated';
+    sourcePackage: string | null;
+  };
+}
+
+export interface CliMigrateResult {
+  ok: true;
+  migration: {
+    dryRun: boolean;
+    renameFiles: boolean;
+    migrations: Array<{
+      oldTag: string;
+      newTag: string;
+      hierarchyId: string;
+      ownerPackage: string;
+      definitionRelPath: string;
+      duplicateProtected: boolean;
+      filesUpdated: Array<{
+        relativePath: string;
+        occurrences: number;
+        isDefinitionFile: boolean;
+        previewLines: string[];
+      }>;
+      filesRenamed: Array<{ from: string; to: string }>;
+      totalOccurrences: number;
+    }>;
+    totalComponents: number;
+    totalFilesAffected: number;
+    totalReplacements: number;
   };
 }
 
@@ -144,6 +220,7 @@ export async function runLitNxComponentCli(opts: {
   targetDir: string;
   tag: string;
   exportFromIndex: boolean;
+  autoRename?: boolean;
 }): Promise<CliComponentResult> {
   return executeLitNxJson<CliComponentResult>({
     configuredCliPath: opts.configuredCliPath,
@@ -155,6 +232,7 @@ export async function runLitNxComponentCli(opts: {
       '--dir',
       opts.targetDir,
       ...(opts.exportFromIndex ? [] : ['--no-export']),
+      ...(opts.autoRename ? ['--auto-rename'] : []),
       '--json',
     ],
   });
@@ -165,10 +243,14 @@ export async function runLitNxModuleCli(opts: {
   workspaceRoot: string;
   name: string;
   type: string;
+  mode?: 'internal' | 'external';
   description?: string;
   targetParentDir?: string;
 }): Promise<CliModuleResult> {
   const args = ['module', opts.name, '--type', opts.type];
+  if (opts.mode) {
+    args.push('--mode', opts.mode);
+  }
   if (opts.description?.trim()) {
     args.push('--description', opts.description.trim());
   }
@@ -178,6 +260,95 @@ export async function runLitNxModuleCli(opts: {
   args.push('--json');
 
   return executeLitNxJson<CliModuleResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args,
+  });
+}
+
+export async function runLitNxModeCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  packageSelector: string;
+  targetMode: 'internal' | 'external';
+}): Promise<CliModeResult> {
+  return executeLitNxJson<CliModeResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args: ['mode', opts.packageSelector, '--to', opts.targetMode, '--json'],
+  });
+}
+
+export async function runLitNxDoctorFixCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  strategy: 'standardize-base' | 'override-packages';
+}): Promise<CliDoctorFixResult> {
+  return executeLitNxJson<CliDoctorFixResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args: ['doctor', '--fix', '--strategy', opts.strategy, '--json'],
+  });
+}
+
+export async function runLitNxViteTemplateSyncCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  packages?: string[];
+  includeApps?: boolean;
+}): Promise<CliViteTemplateSyncResult> {
+  const args = ['vite-template', 'sync', ...(opts.packages ?? [])];
+  if (opts.includeApps) args.push('--include-apps');
+  args.push('--json');
+
+  return executeLitNxJson<CliViteTemplateSyncResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args,
+  });
+}
+
+export async function runLitNxViteTemplateInitCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  fromPackage?: string;
+  force?: boolean;
+}): Promise<CliViteTemplateInitResult> {
+  const args = ['vite-template', 'init'];
+  if (opts.fromPackage?.trim()) args.push('--from', opts.fromPackage.trim());
+  if (opts.force) args.push('--force');
+  args.push('--json');
+
+  return executeLitNxJson<CliViteTemplateInitResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args,
+  });
+}
+
+export async function runLitNxMigrateCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  target?: string;
+  all?: boolean;
+  explicitTargetTag?: string;
+  renameFiles?: boolean;
+  dryRun?: boolean;
+}): Promise<CliMigrateResult> {
+  const args = ['migrate'];
+  if (opts.target?.trim()) args.push(opts.target.trim());
+  if (opts.all) args.push('--all');
+  if (opts.explicitTargetTag?.trim()) args.push('--to', opts.explicitTargetTag.trim());
+  if (opts.renameFiles) args.push('--rename-files');
+  if (opts.dryRun) args.push('--dry-run');
+  args.push('--json');
+
+  return executeLitNxJson<CliMigrateResult>({
     configuredCliPath: opts.configuredCliPath,
     workspaceRoot: opts.workspaceRoot,
     fallbackCwd: opts.workspaceRoot,

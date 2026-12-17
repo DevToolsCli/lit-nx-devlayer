@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import { CONFIG_FILE_NAME, saveWorkspaceConfig } from '../../core/config.ts';
 import { normalizeScope } from '../../core/naming.ts';
-import type { WorkspaceContext } from '../../core/types.ts';
+import type { ComponentIdMode, WorkspaceContext } from '../../core/types.ts';
 import {
   Divider,
   FooterBar,
@@ -14,7 +14,7 @@ import {
   type SelectOption,
 } from '../components.tsx';
 
-type Mode = 'menu' | 'edit-scope' | 'edit-packages' | 'edit-skills-dir';
+type Mode = 'menu' | 'edit-scope' | 'edit-packages' | 'edit-skills-dir' | 'edit-id-mode';
 
 export const ConfigView: React.FC<{
   ctx: WorkspaceContext;
@@ -26,6 +26,7 @@ export const ConfigView: React.FC<{
   const [scope, setScope] = useState(ctx.config.scope);
   const [packagesDir, setPackagesDir] = useState(ctx.config.packagesDir);
   const [skillsTargetDir, setSkillsTargetDir] = useState(ctx.config.skills.targetDir);
+  const [idMode, setIdMode] = useState<ComponentIdMode>(ctx.config.component.idMode);
   const [status, setStatus] = useState<string | undefined>();
 
   useInput((input, key) => {
@@ -43,7 +44,18 @@ export const ConfigView: React.FC<{
         {
           scope,
           packagesDir,
-          skills: { targetDir: skillsTargetDir },
+          appsDir: ctx.config.appsDir,
+          viteTemplate: ctx.config.viteTemplate,
+          modulePrefixes: ctx.config.modulePrefixes,
+          component: {
+            ...ctx.config.component,
+            idMode,
+          },
+          skills: {
+            ...ctx.config.skills,
+            targetDir: skillsTargetDir,
+          },
+          hierarchyIds: ctx.config.hierarchyIds,
         },
         target
       );
@@ -60,6 +72,7 @@ export const ConfigView: React.FC<{
   const menuOptions: SelectOption<string>[] = [
     { value: 'scope', label: 'Cambiar scope', badge: scope },
     { value: 'packagesDir', label: 'Carpeta de módulos', badge: packagesDir },
+    { value: 'idMode', label: 'Política de IDs en componentes', badge: idMode },
     { value: 'skillsDir', label: 'Carpeta de skills', badge: skillsTargetDir },
     { value: 'save-file', label: `Guardar en ${CONFIG_FILE_NAME}` },
     { value: 'save-pkg', label: 'Guardar en package.json ("nx-lit")' },
@@ -84,6 +97,7 @@ export const ConfigView: React.FC<{
           onSelect={(val) => {
             if (val === 'scope') setMode('edit-scope');
             else if (val === 'packagesDir') setMode('edit-packages');
+            else if (val === 'idMode') setMode('edit-id-mode');
             else if (val === 'skillsDir') setMode('edit-skills-dir');
             else if (val === 'save-file') saveTo('file');
             else if (val === 'save-pkg') saveTo('package');
@@ -132,6 +146,39 @@ export const ConfigView: React.FC<{
           }}
           onCancel={() => setMode('menu')}
         />
+      ) : null}
+
+      {mode === 'edit-id-mode' ? (
+        <Box flexDirection="column">
+          <Text bold>Política de IDs jerárquicos cortos:</Text>
+          <SelectList<ComponentIdMode>
+            initialIndex={idMode === 'always' ? 0 : idMode === 'on-collision' ? 1 : 2}
+            reservedRows={7}
+            options={[
+              {
+                value: 'always',
+                label: 'always',
+                hint: 'Todo componente nuevo nace con <tag>-<id> de su módulo',
+              },
+              {
+                value: 'on-collision',
+                label: 'on-collision',
+                hint: 'Solo agrega <tag>-<id> si el nombre ya existe en otro paquete',
+              },
+              {
+                value: 'off',
+                label: 'off',
+                hint: 'Sin IDs automáticos',
+              },
+            ]}
+            onSelect={(picked) => {
+              setIdMode(picked);
+              setStatus(`Política de IDs: ${picked} (guarda para persistir).`);
+              setMode('menu');
+            }}
+            onCancel={() => setMode('menu')}
+          />
+        </Box>
       ) : null}
 
       {mode === 'edit-skills-dir' ? (

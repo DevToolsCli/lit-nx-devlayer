@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Box, render, useStdout } from 'ink';
 import { resolveWorkspaceContext } from '../core/config.ts';
-import type { WorkspaceContext } from '../core/types.ts';
+import type { WorkspaceContext, WorkspacePackage } from '../core/types.ts';
 import { ComponentWizard } from './views/ComponentWizard.tsx';
 import { ConfigView } from './views/ConfigView.tsx';
+import { DoctorView } from './views/DoctorView.tsx';
 import { MainMenu, type MainMenuAction } from './views/MainMenu.tsx';
+import { MigrateView } from './views/MigrateView.tsx';
 import { ModuleWizard } from './views/ModuleWizard.tsx';
+import { PackageModeView } from './views/PackageModeView.tsx';
 import { ProjectWizard } from './views/ProjectWizard.tsx';
 import { SkillsView } from './views/SkillsView.tsx';
+import { ViteTemplateView } from './views/ViteTemplateView.tsx';
 import { VsCodeView } from './views/VsCodeView.tsx';
 import { WorkspaceInfoView } from './views/WorkspaceInfoView.tsx';
 
@@ -98,8 +102,29 @@ export async function runComponentWizard(ctx: WorkspaceContext): Promise<string 
   return runInk<string | undefined>((done) => <ComponentWizard ctx={ctx} onDone={done} />);
 }
 
+export async function runMigrateView(ctx: WorkspaceContext): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => <MigrateView ctx={ctx} onDone={done} />);
+}
+
 export async function runModuleWizard(ctx: WorkspaceContext): Promise<string | undefined> {
   return runInk<string | undefined>((done) => <ModuleWizard ctx={ctx} onDone={done} />);
+}
+
+export async function runDoctorView(ctx: WorkspaceContext): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => <DoctorView ctx={ctx} onDone={done} />);
+}
+
+export async function runPackageModeView(
+  ctx: WorkspaceContext,
+  initialPackage?: WorkspacePackage | null
+): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => (
+    <PackageModeView ctx={ctx} initialPackage={initialPackage} onDone={done} />
+  ));
+}
+
+export async function runViteTemplateView(ctx: WorkspaceContext): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => <ViteTemplateView ctx={ctx} onDone={done} />);
 }
 
 export async function runProjectWizard(ctx: WorkspaceContext): Promise<string | undefined> {
@@ -137,8 +162,16 @@ export async function runMainMenuLoop(cwd: string, initialStatus?: string): Prom
 
     if (action === 'component') {
       statusMessage = await runComponentWizard(ctx);
+    } else if (action === 'migrate') {
+      statusMessage = await runMigrateView(ctx);
     } else if (action === 'module') {
       statusMessage = await runModuleWizard(ctx);
+    } else if (action === 'mode') {
+      statusMessage = await runPackageModeView(ctx);
+    } else if (action === 'vite-template') {
+      statusMessage = await runViteTemplateView(ctx);
+    } else if (action === 'doctor') {
+      statusMessage = await runDoctorView(ctx);
     } else if (action === 'project') {
       statusMessage = await runProjectWizard(ctx);
     } else if (action === 'skills') {

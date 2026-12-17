@@ -26,9 +26,13 @@ export interface ModulePrefixOption {
   description: string;
 }
 
+export type ComponentIdMode = 'always' | 'on-collision' | 'off';
+
 export interface ComponentConfig {
   defaultDir: string;
   styleImportSuffix: string;
+  idMode: ComponentIdMode;
+  idLength: number;
 }
 
 export interface SkillsConfig {
@@ -40,21 +44,28 @@ export interface LitNxConfig {
   scope: string;
   packagesDir: string;
   appsDir: string;
+  viteTemplate: string;
   modulePrefixes: ModulePrefixOption[];
   component: ComponentConfig;
   skills: SkillsConfig;
+  hierarchyIds: Record<string, string>;
 }
 
 export interface PartialLitNxConfig {
   scope?: string;
   packagesDir?: string;
   appsDir?: string;
+  viteTemplate?: string;
   modulePrefixes?: ModulePrefixOption[];
   component?: Partial<ComponentConfig>;
   skills?: Partial<SkillsConfig>;
+  hierarchyIds?: Record<string, string>;
 }
 
 export type ConfigSource = 'nx-lit.json' | 'package.json' | 'defaults';
+
+export type PackageMode = 'internal' | 'external';
+export type DetectedPackageMode = PackageMode | 'incongruent';
 
 export interface WorkspacePackage {
   name: string;
@@ -62,6 +73,7 @@ export interface WorkspacePackage {
   relativePath: string;
   absPath: string;
   description: string;
+  mode: DetectedPackageMode;
   scripts: Record<string, string>;
   internalDeps: string[];
 }

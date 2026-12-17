@@ -79,13 +79,36 @@ Todos los comandos aceptan `--json`, `-C/--cwd <ruta>` y `--no-tui`:
 # Crear un nuevo monorepo Nx + Lit base
 lit-nx project frontend-web --scope @org --config-in package --json
 
-# Crear un módulo limpio (prefijos: page, module, api, component, custom)
-lit-nx module login --type page --description "Pantalla de acceso" --json
+# Crear un módulo limpio (prefijos: page, module, api, component, custom; modo: internal | external)
+lit-nx module login --type page --mode internal --description "Pantalla de acceso" --json
+lit-nx module ui-kit --type component --mode external --description "Librería compilable para npm" --json
+
+# Convertir más adelante cualquier módulo entre interno y librería externa compilable
+lit-nx mode page-login --to external --json
+lit-nx mode page-login --to internal --json
+
+# Diagnosticar incongruencias de tsconfig.base.json / paquetes y reparar según estrategia
+lit-nx doctor --json
+lit-nx doctor --fix --strategy standardize-base --json
+lit-nx doctor --fix --strategy override-packages --json
+
+# Plantilla compartida vite.template.ts (se copia al crear módulos y se puede sincronizar)
+lit-nx vite-template init --from page-login --json
+lit-nx vite-template status --json
+lit-nx vite-template sync --json
 
 # Crear un componente Lit en terna (.ts, .logic.ts, .css) y re-exportarlo en src/index.ts
 lit-nx component ui-login-card --dir packages/page-login/src --json
-# o con --prefix:
-lit-nx component login-card --prefix ui
+# con ID jerárquico corto (<tag>-<id>) o auto-renombrado en colisión:
+lit-nx component ui-card --with-id --auto-rename --json
+
+# Migrar componentes existentes a IDs jerárquicos cortos actualizando referencias en todo el proyecto
+lit-nx migrate motor-modal --dry-run --json
+lit-nx migrate motor-modal --rename-files --json
+lit-nx migrate --all --json
+
+# Configurar política de IDs cortos para todos los componentes nuevos
+lit-nx config init --in package --id-mode always
 
 # Listar e instalar skills desde GitHub Pages (docs/skills/skills.json)
 lit-nx skills list
@@ -97,14 +120,16 @@ lit-nx info --json
 
 ### 3. Qué genera cada comando
 
-**Módulo limpio (`lit-nx module login --type page`):**
+**Base TypeScript compartida (`tsconfig.base.json`):** configuración base limpia para componentes Lit (`experimentalDecorators`, `useDefineForClassFields: false`, `moduleResolution: "bundler"`, `lib: DOM`, `customConditions: ["<scope>/source"]`) sin forzar flags de emit/compilación globales.
+
+**Módulo interno (`lit-nx module login --type page --mode internal`):**
 
 ```text
 packages/page-login/
 ├── biome.json            # Propio del paquete (funciona en workspaces aislados)
 ├── index.html            # Monta <page-login></page-login>
-├── package.json          # main/types -> ./src/index.ts, scripts dev/build/preview/demo
-├── tsconfig.json         # extends: ../../tsconfig.base.json
+├── package.json          # private: true, main/types -> ./src/index.ts, scripts dev/build/preview/demo
+├── tsconfig.json         # extends: ../../tsconfig.base.json, noEmit: true + overrides defensivos
 ├── vite.config.ts        # Limpio, sin plugins acoplados
 └── src/
     ├── index.ts          # export * from "./page-login";
@@ -114,6 +139,14 @@ packages/page-login/
     ├── page.login.ts     # Lógica desacoplada
     └── page-login.css    # Estilos importados con ?inline
 ```
+
+**Módulo externo / librería compilable (`lit-nx module ui-kit --type component --mode external` o convertido luego con `lit-nx mode`):**
+
+- `package.json`: `private: false`, `main`/`module` -> `./dist/index.js`, `types` -> `./dist/index.d.ts`, `exports["."]["<scope>/source"]` -> `./src/index.ts` (consumo interno sin build previo), `files: ["dist"]`, `peerDependencies.lit`, y `build: "vite build && tsc -p tsconfig.lib.json"`.
+- `tsconfig.lib.json`: extiende `./tsconfig.json` y emite declaraciones (`declaration: true`, `declarationMap: true`, `emitDeclarationOnly: true`, `outDir: "./dist"`).
+- `vite.config.ts`: agrega `build.lib` (ESM `dist/index.js`, externalizando `lit`) preservando plugins existentes al convertir módulos ya creados.
+
+**Plantilla opcional `vite.template.ts` en la raíz:** si creas `vite.template.ts` en la raíz del workspace (manualmente o con `lit-nx vite-template init [--from <módulo>]`), todo módulo nuevo la copiará automáticamente como su `vite.config.ts` (inyectando `build.lib` si es `external`); si no existe, usa el `vite.config.ts` estándar. Puedes propagar cambios a los módulos existentes desde el menú TUI, con `lit-nx vite-template sync`, desde VS Code o activando `litNx.autoSyncViteTemplateOnSave`.
 
 ### 4. Configuración opcional (`nx-lit.json` o `package.json`)
 
@@ -155,12 +188,17 @@ lit-nx config init --in package   # guarda bajo "nx-lit" en package.json
   lit-nx vscode uninstall
   ```
 - **Funciones en el editor:**
-  1. Autocompletado inteligente de imports entre paquetes con auto-enlace en `package.json` + `install` en la raíz Nx solo al confirmar (y QuickFix para imports escritos a mano).
-  2. Panel visual de grafo de dependencias (`lit-nx: Abrir grafo de dependencias`) con detección de ciclos y barra de estado.
-  3. **Menú contextual jerárquico en el explorador:**
-     - En la raíz o en `packages/` (`apps/`): muestra **`lit-nx: Nuevo módulo...`** (delegando en `lit-nx module --json`).
-     - Dentro de un módulo (`packages/<módulo>/...`): muestra **`lit-nx: Nuevo componente Lit...`** (delegando en `lit-nx component --json`, redirigiendo automáticamente a `src/` si haces clic en la raíz del módulo).
-  4. **Auto-scaffolding al crear carpeta:** al crear una carpeta vacía con guion (ej. `ui-card` o `login-form`) dentro de `packages/<módulo>/src/`, genera automáticamente la terna `<nombre>.ts`, `<prefijo.nombre>.ts` y `<nombre>.css` dentro de esa carpeta y la re-exporta en `src/index.ts` (configurable con `litNx.autoScaffoldComponentOnFolderCreate`).
+  1. **Autocompletado contextual de componentes Lit (`@<scope>` y `@lit`) e imports entre paquetes:** al escribir el scope del proyecto (ej. `@org`) o `@lit`, despliega los componentes Lit de otros paquetes y adapta la inserción al contexto (`<tag></tag>` dentro de `lit.html\`...\``, declaración tipada en el cuerpo de una clase o invocación `document.createElement(...)` dentro de funciones/métodos), agrega el `import` automáticamente y, al confirmar, verifica de forma discreta exports en `src/index.ts`, `package.json`, `workspaces` y enlaces en `node_modules` ejecutando `install` en la raíz Nx solo cuando hace falta (además de QuickFix para imports manuales).
+  2. **Panel lateral "Lit Nx" en la Activity Bar (2 secciones):**
+     - **Componentes del módulo:** lista los componentes del módulo activo con botón de 1 clic para **Exponer / Ocultar** en `src/index.ts` (en módulos `page-*` los subcomponentes nuevos se crean privados por defecto para exponer solo el componente de entrada; el autocompletado `@<scope>`/`@lit` respeta esta encapsulación).
+     - **Proyecto (módulos y componentes):** vista de solo consulta de todos los módulos y componentes del monorepo.
+  3. Panel visual de grafo de dependencias (`lit-nx: Abrir grafo de dependencias`) con detección de ciclos, indicador de modo (`int`/`ext`/`⚠`), acceso directo al diagnóstico y barra de estado.
+  3. **Diagnóstico en vivo de `tsconfig` y modos + QuickFixes:** detecta incongruencias (`TS5069` de `declarationMap`, conflictos con `composite`/`noEmit`, `tsconfig.base.json` sin base Lit, librerías externas incompletas) y ofrece opciones de solución en el editor (`lit-nx: Diagnosticar y reparar configuración`) y mediante QuickFix.
+  4. **Menú contextual jerárquico en el explorador:**
+     - En la raíz o en `packages/` (`apps/`): muestra **`lit-nx: Nuevo módulo...`** (elige tipo + modo interno/externo, delegando en `lit-nx module --json`).
+     - En la carpeta raíz de un módulo: muestra **`lit-nx: Cambiar modo del módulo (interno / externo)...`** (delegando en `lit-nx mode --json`) y **`lit-nx: Nuevo componente Lit...`**.
+     - Dentro de un módulo (`packages/<módulo>/src/...`): muestra **`lit-nx: Nuevo componente Lit...`** (delegando en `lit-nx component --json`, redirigiendo automáticamente a `src/` si haces clic en la raíz del módulo).
+  5. **Auto-scaffolding al crear carpeta:** al crear una carpeta vacía con guion (ej. `ui-card` o `login-form`) dentro de `packages/<módulo>/src/`, genera automáticamente la terna `<nombre>.ts`, `<prefijo.nombre>.ts` y `<nombre>.css` dentro de esa carpeta y la re-exporta en `src/index.ts` (configurable con `litNx.autoScaffoldComponentOnFolderCreate`).
 
 ---
 

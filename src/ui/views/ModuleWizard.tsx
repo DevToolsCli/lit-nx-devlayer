@@ -8,7 +8,7 @@ import {
   type InstalledSkillResult,
   type LoadedCatalog,
 } from '../../core/skills.ts';
-import type { ModulePrefixOption, WorkspaceContext } from '../../core/types.ts';
+import type { ModulePrefixOption, PackageMode, WorkspaceContext } from '../../core/types.ts';
 import {
   CompactConfirm,
   Divider,
@@ -22,7 +22,16 @@ import {
   type SelectOption,
 } from '../components.tsx';
 
-type Step = 'type' | 'name' | 'description' | 'dir' | 'ask-skills' | 'pick-skills' | 'running' | 'done';
+type Step =
+  | 'type'
+  | 'mode'
+  | 'name'
+  | 'description'
+  | 'dir'
+  | 'ask-skills'
+  | 'pick-skills'
+  | 'running'
+  | 'done';
 
 export const ModuleWizard: React.FC<{
   ctx: WorkspaceContext;
@@ -34,6 +43,7 @@ export const ModuleWizard: React.FC<{
   const [selectedType, setSelectedType] = useState<ModulePrefixOption>(
     ctx.config.modulePrefixes[0]
   );
+  const [mode, setMode] = useState<PackageMode>('internal');
   const [rawName, setRawName] = useState('');
   const [description, setDescription] = useState('');
   const [targetDir, setTargetDir] = useState(ctx.config.packagesDir);
@@ -65,6 +75,7 @@ export const ModuleWizard: React.FC<{
         ctx,
         name: rawName,
         type: selectedType.key,
+        mode,
         description,
         targetDir,
       });
@@ -95,20 +106,37 @@ export const ModuleWizard: React.FC<{
     hint: opt.description,
   }));
 
+  const modeOptions: SelectOption<PackageMode>[] = [
+    {
+      value: 'internal',
+      label: 'Interno (monorepo)',
+      hint: 'Se importa directo desde src/index.ts (noEmit: true)',
+      badge: 'Recomendado',
+    },
+    {
+      value: 'external',
+      label: 'Externo (librería compilable / npm)',
+      hint: 'Vite lib (dist/index.js) + tsconfig.lib.json (dist/*.d.ts)',
+    },
+  ];
+
   return (
     <Box flexDirection="column" paddingX={1}>
-      <HeaderBar title="lit-nx · Módulo" meta={`${ctx.config.scope} · ${targetDir}/`} />
+      <HeaderBar
+        title="lit-nx · Módulo"
+        meta={`${ctx.config.scope} · ${targetDir}/ · ${mode === 'external' ? 'externo' : 'interno'}`}
+      />
       <Divider />
 
       {step === 'type' ? (
         <Box flexDirection="column">
-          <Text bold>1/5 · Tipo / prefijo:</Text>
+          <Text bold>1/6 · Tipo / prefijo:</Text>
           <SelectList
             options={prefixOptions}
             reservedRows={6}
             onSelect={(opt) => {
               setSelectedType(opt);
-              setStep('name');
+              setStep('mode');
             }}
             onCancel={() => {
               onDone();
@@ -118,9 +146,25 @@ export const ModuleWizard: React.FC<{
         </Box>
       ) : null}
 
+      {step === 'mode' ? (
+        <Box flexDirection="column">
+          <Text bold>2/6 · Modo de paquete:</Text>
+          <SelectList
+            options={modeOptions}
+            initialIndex={mode === 'external' ? 1 : 0}
+            reservedRows={6}
+            onSelect={(picked) => {
+              setMode(picked);
+              setStep('name');
+            }}
+            onCancel={() => setStep('type')}
+          />
+        </Box>
+      ) : null}
+
       {step === 'name' ? (
         <TextField
-          label={`2/5 · Nombre (prefijo ${selectedType.prefix || 'libre'}):`}
+          label={`3/6 · Nombre (prefijo ${selectedType.prefix || 'libre'}):`}
           initialValue={rawName}
           placeholder="login"
           preview={(val) => {
@@ -128,7 +172,7 @@ export const ModuleWizard: React.FC<{
             try {
               const folder = normalizeModuleFolderName(val, selectedType.prefix);
               const tag = deriveDefaultModuleTag(folder);
-              return `${targetDir}/${folder} · ${ctx.config.scope}/${folder} · <${tag}>`;
+              return `${targetDir}/${folder} · ${ctx.config.scope}/${folder} [${mode}] · <${tag}>`;
             } catch (e) {
               return (e as Error).message;
             }
@@ -145,13 +189,13 @@ export const ModuleWizard: React.FC<{
             setRawName(val.trim());
             setStep('description');
           }}
-          onCancel={() => setStep('type')}
+          onCancel={() => setStep('mode')}
         />
       ) : null}
 
       {step === 'description' ? (
         <TextField
-          label="3/5 · Descripción (opcional):"
+          label="4/6 · Descripción (opcional):"
           initialValue={description}
           placeholder="Módulo Lit para autenticación"
           onSubmit={(val) => {
@@ -164,7 +208,7 @@ export const ModuleWizard: React.FC<{
 
       {step === 'dir' ? (
         <TextField
-          label="4/5 · Carpeta destino:"
+          label="5/6 · Carpeta destino:"
           initialValue={targetDir}
           placeholder={ctx.config.packagesDir}
           validate={(val) => (val.trim() ? null : 'La carpeta destino no puede estar vacía.')}
@@ -178,9 +222,9 @@ export const ModuleWizard: React.FC<{
 
       {step === 'ask-skills' ? (
         <CompactConfirm
-          title="5/5 · ¿Instalar skills de docs/skills/?"
+          title="6/6 · ¿Instalar skills de docs/skills/?"
           lines={[
-            `  ${ctx.config.scope}/${normalizeModuleFolderName(rawName, selectedType.prefix)} → ${targetDir}/${normalizeModuleFolderName(rawName, selectedType.prefix)}`,
+            `  ${ctx.config.scope}/${normalizeModuleFolderName(rawName, selectedType.prefix)} [${mode}] → ${targetDir}/${normalizeModuleFolderName(rawName, selectedType.prefix)}`,
           ]}
           confirmLabel="Sí, elegir"
           cancelLabel="No, crear"
@@ -227,16 +271,26 @@ export const ModuleWizard: React.FC<{
       {step === 'done' && result ? (
         <Box flexDirection="column">
           <Text color="green" bold wrap="truncate">
-            {trunc(`✓ ${result.packageName} creado (${result.files.length} archivos)`, cols)}
+            {trunc(`✓ ${result.packageName} [${result.mode}] creado (${result.files.length} archivos)`, cols)}
           </Text>
           <Text dimColor wrap="truncate">
-            {trunc(`${result.relativeModuleDir} · <${result.mainComponent.tag}>`, cols)}
+            {trunc(
+              `${result.relativeModuleDir} · <${result.mainComponent.tag}>${
+                result.viteConfigSource === 'template' ? ' · vite.template.ts' : ''
+              }`,
+              cols
+            )}
           </Text>
           {result.workspaceUpdated ? (
             <Text color="cyan" wrap="truncate">
               • workspaces actualizado en package.json
             </Text>
           ) : null}
+          {result.warnings.map((w, idx) => (
+            <Text key={idx} color="yellow" wrap="truncate">
+              {trunc(`⚠ ${w}`, cols)}
+            </Text>
+          ))}
           {installedSkills.length > 0 ? (
             <Text color="green" wrap="truncate">
               {trunc(`• Skills: ${installedSkills.map((s) => s.id).join(', ')}`, cols)}

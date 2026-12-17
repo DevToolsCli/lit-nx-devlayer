@@ -45,6 +45,218 @@ export function addDependencyToPackageJson(
   return { changed: true, packageJsonPath };
 }
 
+export interface HealthRepairResult {
+  consumerPkgChanged: boolean;
+  targetEntryUpdated: boolean;
+  targetPkgJsonFixed: boolean;
+  rootWorkspacesUpdated: boolean;
+  symlinkValidBefore: boolean;
+  needsInstall: boolean;
+  actions: string[];
+}
+
+export function isWorkspacePackageLinked(
+  workspaceRoot: string,
+  targetPkgName: string,
+  targetPkgDir: string,
+  consumerPkgDir?: string
+): boolean {
+  const expectedReal = (() => {
+    try {
+      return fs.realpathSync(targetPkgDir);
+    } catch {
+      return path.resolve(targetPkgDir);
+    }
+  })();
+
+  const candidates = [
+    path.join(workspaceRoot, 'node_modules', ...targetPkgName.split('/')),
+    ...(consumerPkgDir
+      ? [path.join(consumerPkgDir, 'node_modules', ...targetPkgName.split('/'))]
+      : []),
+  ];
+
+  for (const linkPath of candidates) {
+    try {
+      if (fs.existsSync(linkPath)) {
+        const real = fs.realpathSync(linkPath);
+        if (real === expectedReal) {
+          return true;
+        }
+      }
+    } catch {
+      // broken symlink or unreadable
+    }
+  }
+  return false;
+}
+
+function ensureTargetComponentExported(targetPkgDir: string, relFromSrcNoExt?: string): boolean {
+  if (!relFromSrcNoExt) return false;
+  const srcDir = path.join(targetPkgDir, 'src');
+  const indexPath = path.join(srcDir, 'index.ts');
+  const normalized = relFromSrcNoExt.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!normalized || normalized === 'index') return false;
+
+  const importTarget = `./${normalized}`;
+  const exportLine = `export * from "${importTarget}";`;
+
+  if (!fs.existsSync(indexPath)) {
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(indexPath, `${exportLine}\n`, 'utf8');
+    return true;
+  }
+
+  const current = fs.readFileSync(indexPath, 'utf8');
+  if (
+    current.includes(`"${importTarget}"`) ||
+    current.includes(`'${importTarget}'`) ||
+    current.includes(`"${importTarget}.ts"`) ||
+    current.includes(`'${importTarget}.ts'`)
+  ) {
+    return false;
+  }
+
+  const next =
+    current.endsWith('\n') || current.length === 0
+      ? `${current}${exportLine}\n`
+      : `${current}\n${exportLine}\n`;
+  fs.writeFileSync(indexPath, next, 'utf8');
+  return true;
+}
+
+function ensureTargetPackageEntrypoints(targetPkgDir: string): boolean {
+  const pkgPath = path.join(targetPkgDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) return false;
+
+  const raw = fs.readFileSync(pkgPath, 'utf8');
+  const indent = detectIndent(raw);
+  const pkg = JSON.parse(raw) as Record<string, unknown>;
+  const hasSrcIndex = fs.existsSync(path.join(targetPkgDir, 'src', 'index.ts'));
+  if (!hasSrcIndex) return false;
+
+  let changed = false;
+  if (typeof pkg.main !== 'string' || !pkg.main) {
+    pkg.main = './src/index.ts';
+    changed = true;
+  }
+  if (typeof pkg.types !== 'string' || !pkg.types) {
+    pkg.types = './src/index.ts';
+    changed = true;
+  }
+  if (!pkg.exports || typeof pkg.exports !== 'object' || Array.isArray(pkg.exports)) {
+    pkg.exports = {
+      '.': {
+        types: pkg.types,
+        import: pkg.main,
+      },
+    };
+    changed = true;
+  }
+
+  if (changed) {
+    fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, indent)}\n`, 'utf8');
+  }
+  return changed;
+}
+
+function ensureRootWorkspaceContainsPackage(workspaceRoot: string, targetPkgDir: string): boolean {
+  const rootPkgPath = path.join(workspaceRoot, 'package.json');
+  if (!fs.existsSync(rootPkgPath)) return false;
+
+  const relPkg = path.relative(workspaceRoot, targetPkgDir).replace(/\\/g, '/');
+  const firstSlash = relPkg.indexOf('/');
+  if (firstSlash <= 0) return false;
+  const glob = `${relPkg.slice(0, firstSlash)}/*`;
+
+  const raw = fs.readFileSync(rootPkgPath, 'utf8');
+  const indent = detectIndent(raw);
+  const pkg = JSON.parse(raw) as Record<string, unknown>;
+  const workspaces = Array.isArray(pkg.workspaces)
+    ? pkg.workspaces.filter((w): w is string => typeof w === 'string')
+    : [];
+
+  if (workspaces.includes(glob)) return false;
+  pkg.workspaces = [...workspaces, glob];
+  fs.writeFileSync(rootPkgPath, `${JSON.stringify(pkg, null, indent)}\n`, 'utf8');
+  return true;
+}
+
+/**
+ * Discreetly verifies & repairs everything required for cross-package Lit component recognition:
+ * 1. Target package re-exports the component in `src/index.ts`
+ * 2. Target package `package.json` exposes `main`/`types`/`exports`
+ * 3. Root `package.json` `workspaces` includes the target container glob
+ * 4. Consumer package `package.json` lists the target dependency
+ * 5. Checks whether `node_modules/<targetPkgName>` symlink is valid (determines if `install` is needed)
+ */
+export function ensureCrossPackageReferenceHealth(opts: {
+  workspaceRoot: string;
+  consumerPkgDir: string;
+  targetPkgName: string;
+  targetPkgDir?: string;
+  versionSpec: string;
+  componentRelFromSrc?: string;
+  forceInstallIfUnresolved?: boolean;
+}): HealthRepairResult {
+  const actions: string[] = [];
+
+  const targetEntryUpdated = opts.targetPkgDir
+    ? ensureTargetComponentExported(opts.targetPkgDir, opts.componentRelFromSrc)
+    : false;
+  if (targetEntryUpdated) {
+    actions.push(`re-export agregado en ${opts.targetPkgName}/src/index.ts`);
+  }
+
+  const targetPkgJsonFixed = opts.targetPkgDir
+    ? ensureTargetPackageEntrypoints(opts.targetPkgDir)
+    : false;
+  if (targetPkgJsonFixed) {
+    actions.push(`main/types/exports normalizados en ${opts.targetPkgName}/package.json`);
+  }
+
+  const rootWorkspacesUpdated = opts.targetPkgDir
+    ? ensureRootWorkspaceContainsPackage(opts.workspaceRoot, opts.targetPkgDir)
+    : false;
+  if (rootWorkspacesUpdated) {
+    actions.push('workspaces actualizado en package.json raíz');
+  }
+
+  const consumerAdd = addDependencyToPackageJson(
+    opts.consumerPkgDir,
+    opts.targetPkgName,
+    opts.versionSpec
+  );
+  if (consumerAdd.changed) {
+    actions.push(`dependencia ${opts.targetPkgName} agregada a package.json`);
+  }
+
+  const symlinkValidBefore = opts.targetPkgDir
+    ? isWorkspacePackageLinked(
+        opts.workspaceRoot,
+        opts.targetPkgName,
+        opts.targetPkgDir,
+        opts.consumerPkgDir
+      )
+    : true;
+
+  const needsInstall =
+    consumerAdd.changed ||
+    rootWorkspacesUpdated ||
+    !symlinkValidBefore ||
+    Boolean(opts.forceInstallIfUnresolved);
+
+  return {
+    consumerPkgChanged: consumerAdd.changed,
+    targetEntryUpdated,
+    targetPkgJsonFixed,
+    rootWorkspacesUpdated,
+    symlinkValidBefore,
+    needsInstall,
+    actions,
+  };
+}
+
 export interface InstallRunResult {
   ok: boolean;
   exitCode: number;

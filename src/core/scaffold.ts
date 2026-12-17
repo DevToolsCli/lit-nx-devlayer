@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE_NAME, mergeConfig } from './config.ts';
+import { resolveHierarchicalIdTag } from './hierarchyId.ts';
 import {
   deriveDefaultModuleTag,
   normalizeModuleFolderName,
@@ -21,7 +22,7 @@ import {
   renderModuleIndexTs,
   renderModulePackageJson,
   renderModuleTsconfigJson,
-  renderModuleViteConfigTs,
+  renderModuleTsconfigLibJson,
   renderModuleViteEnvDts,
   renderRootGitignore,
   renderRootNxJson,
@@ -29,10 +30,13 @@ import {
   renderRootTsconfigBaseJson,
   renderRootTsconfigJson,
 } from './templates.ts';
+import { isLitCompatibleBaseTsconfig, readTsconfigSafe } from './tsconfigDoctor.ts';
+import { renderModuleViteConfigWithTemplate } from './viteTemplate.ts';
 import {
   CliError,
   EXIT_USAGE,
   type LitNxConfig,
+  type PackageMode,
   type ScaffoldFileResult,
   type WorkspaceContext,
 } from './types.ts';
@@ -75,12 +79,102 @@ function ensureWorkspaceGlob(workspaceRoot: string, targetParentDir: string): bo
   }
 }
 
+export interface RegisteredComponentTag {
+  tag: string;
+  className: string;
+  packageName: string;
+  relativePath: string;
+  filePath: string;
+}
+
+function walkComponentSourceFiles(dir: string, out: string[] = [], depth = 0): string[] {
+  if (depth > 6 || !fs.existsSync(dir)) return out;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') {
+      continue;
+    }
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkComponentSourceFiles(abs, out, depth + 1);
+    } else if (
+      entry.isFile() &&
+      /\.(?:ts|tsx|js|jsx)$/.test(entry.name) &&
+      !entry.name.endsWith('.d.ts') &&
+      !entry.name.endsWith('.test.ts') &&
+      !entry.name.endsWith('.spec.ts')
+    ) {
+      out.push(abs);
+    }
+  }
+  return out;
+}
+
+export function discoverWorkspaceComponentTags(ctx: WorkspaceContext): RegisteredComponentTag[] {
+  if (!ctx.workspaceRoot) return [];
+  const results: RegisteredComponentTag[] = [];
+  const decoratorRegex =
+    /@customElement\s*\(\s*["']([a-z][a-z0-9-]*)["']\s*\)[\s\S]{0,220}?\b(?:export\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/g;
+  const defineRegex =
+    /customElements\.define\s*\(\s*["']([a-z][a-z0-9-]*)["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g;
+
+  for (const pkg of ctx.packages) {
+    const srcDir = path.join(pkg.absPath, ctx.config.component.defaultDir);
+    const files = walkComponentSourceFiles(srcDir);
+    for (const filePath of files) {
+      let content: string;
+      try {
+        content = fs.readFileSync(filePath, 'utf8');
+      } catch {
+        continue;
+      }
+      if (!content.includes('customElement') && !content.includes('customElements.define')) {
+        continue;
+      }
+      const relativePath = path.relative(ctx.workspaceRoot, filePath).replace(/\\/g, '/');
+
+      decoratorRegex.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = decoratorRegex.exec(content)) !== null) {
+        results.push({
+          tag: match[1],
+          className: match[2],
+          packageName: pkg.name,
+          relativePath,
+          filePath,
+        });
+      }
+
+      defineRegex.lastIndex = 0;
+      while ((match = defineRegex.exec(content)) !== null) {
+        if (!results.some((r) => r.filePath === filePath && r.tag === match![1])) {
+          results.push({
+            tag: match[1],
+            className: match[2],
+            packageName: pkg.name,
+            relativePath,
+            filePath,
+          });
+        }
+      }
+    }
+  }
+  return results;
+}
+
 export interface ScaffoldComponentOptions {
   ctx: WorkspaceContext;
   name: string;
   prefix?: string;
   dir?: string;
   exportFromIndex?: boolean;
+  withId?: boolean;
+  autoRename?: boolean;
   force?: boolean;
 }
 
@@ -89,6 +183,8 @@ export interface ScaffoldComponentResult {
   targetDir: string;
   files: ScaffoldFileResult[];
   exportedInIndex: string | null;
+  renamedFrom?: string;
+  hierarchyId?: string;
 }
 
 export function resolveDefaultComponentDir(ctx: WorkspaceContext): string {
@@ -104,7 +200,7 @@ export function resolveDefaultComponentDir(ctx: WorkspaceContext): string {
 }
 
 export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldComponentResult {
-  const spec = parseComponentSpec(
+  let spec = parseComponentSpec(
     opts.name,
     opts.prefix,
     opts.ctx.config.component.styleImportSuffix
@@ -113,6 +209,97 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
   const targetDir = opts.dir
     ? path.resolve(opts.ctx.cwd, opts.dir)
     : resolveDefaultComponentDir(opts.ctx);
+
+  const containingPkg =
+    opts.ctx.packages.find((pkg) => {
+      const rel = path.relative(pkg.absPath, targetDir);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    }) ?? opts.ctx.currentPackage;
+
+  let renamedFrom: string | undefined;
+  let hierarchyId: string | undefined;
+
+  if (opts.ctx.inWorkspace) {
+    const existingEntries = discoverWorkspaceComponentTags(opts.ctx);
+    const existingTagSet = new Set(existingEntries.map((e) => e.tag));
+
+    const srcDir = containingPkg
+      ? path.join(containingPkg.absPath, opts.ctx.config.component.defaultDir)
+      : null;
+    const relFromSrc = srcDir ? path.relative(srcDir, targetDir).replace(/\\/g, '/') : '';
+    const subfoldersFromSrc =
+      relFromSrc && !relFromSrc.startsWith('..') && !path.isAbsolute(relFromSrc)
+        ? relFromSrc.split('/').filter(Boolean)
+        : [];
+    const moduleRelPath =
+      containingPkg?.relativePath ??
+      path.relative(opts.ctx.workspaceRoot!, targetDir).replace(/\\/g, '/');
+
+    const shouldApplyId =
+      opts.withId === true ||
+      (opts.withId !== false && opts.ctx.config.component.idMode === 'always');
+
+    if (shouldApplyId) {
+      const resolved = resolveHierarchicalIdTag({
+        ctx: opts.ctx,
+        desiredTag: spec.tag,
+        moduleRelPath,
+        subfoldersFromSrc,
+        existingTags: existingTagSet,
+        persist: true,
+      });
+      hierarchyId = resolved.id;
+      if (resolved.tag !== spec.tag) {
+        spec = parseComponentSpec(
+          resolved.tag,
+          undefined,
+          opts.ctx.config.component.styleImportSuffix
+        );
+      }
+    }
+
+    const desiredViewAbs = path.resolve(path.join(targetDir, spec.viewFile));
+    const conflict = existingEntries.find(
+      (entry) =>
+        entry.tag === spec.tag &&
+        !(opts.force && path.resolve(entry.filePath) === desiredViewAbs)
+    );
+
+    if (conflict) {
+      const resolved = resolveHierarchicalIdTag({
+        ctx: opts.ctx,
+        desiredTag: spec.tag,
+        moduleRelPath,
+        subfoldersFromSrc,
+        existingTags: existingTagSet,
+        persist: Boolean(opts.autoRename),
+      });
+
+      if (opts.autoRename) {
+        renamedFrom = spec.tag;
+        hierarchyId = resolved.id;
+        spec = parseComponentSpec(
+          resolved.tag,
+          undefined,
+          opts.ctx.config.component.styleImportSuffix
+        );
+      } else {
+        throw new CliError(
+          `El componente <${spec.tag}> ya está registrado en ${conflict.packageName} (${conflict.relativePath}). Sugerencia con ID jerárquico: <${resolved.tag}> (usa --auto-rename para aplicarla automáticamente).`,
+          {
+            code: 'DUPLICATE_COMPONENT_TAG',
+            details: {
+              tag: spec.tag,
+              existingPackage: conflict.packageName,
+              existingFile: conflict.relativePath,
+              suggestedTag: resolved.tag,
+              hierarchyId: resolved.id,
+            },
+          }
+        );
+      }
+    }
+  }
 
   const viewAbs = path.join(targetDir, spec.viewFile);
   const logicAbs = path.join(targetDir, spec.logicFile);
@@ -137,13 +324,12 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
   ];
 
   let exportedInIndex: string | null = null;
-  if (opts.exportFromIndex !== false) {
-    const containingPkg =
-      opts.ctx.packages.find((pkg) => {
-        const rel = path.relative(pkg.absPath, targetDir);
-        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-      }) ?? opts.ctx.currentPackage;
+  const isPageModule = Boolean(containingPkg?.folderName.startsWith('page-'));
+  const shouldExportInIndex =
+    opts.exportFromIndex === true ||
+    (opts.exportFromIndex !== false && !isPageModule);
 
+  if (shouldExportInIndex) {
     if (containingPkg) {
       const srcDir = path.join(containingPkg.absPath, opts.ctx.config.component.defaultDir);
       const indexFile = path.join(srcDir, 'index.ts');
@@ -174,7 +360,14 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
     }
   }
 
-  return { spec, targetDir, files, exportedInIndex };
+  return {
+    spec,
+    targetDir,
+    files,
+    exportedInIndex,
+    ...(renamedFrom ? { renamedFrom } : {}),
+    ...(hierarchyId ? { hierarchyId } : {}),
+  };
 }
 
 export interface ScaffoldModuleOptions {
@@ -182,6 +375,7 @@ export interface ScaffoldModuleOptions {
   name: string;
   type?: string;
   prefix?: string;
+  mode?: PackageMode;
   description?: string;
   targetDir?: string;
   tag?: string;
@@ -191,11 +385,14 @@ export interface ScaffoldModuleOptions {
 export interface ScaffoldModuleResult {
   packageName: string;
   folderName: string;
+  mode: PackageMode;
   moduleDir: string;
   relativeModuleDir: string;
   mainComponent: ParsedComponentSpec;
+  viteConfigSource: 'template' | 'default';
   files: ScaffoldFileResult[];
   workspaceUpdated: boolean;
+  warnings: string[];
 }
 
 export function resolveModulePrefix(
@@ -246,9 +443,34 @@ export function scaffoldModule(opts: ScaffoldModuleOptions): ScaffoldModuleResul
   }
 
   const scope = normalizeScope(opts.ctx.config.scope);
+  const mode: PackageMode = opts.mode ?? 'internal';
   const packageName = `${scope}/${folderName}`;
   const description = opts.description?.trim() || `${folderName} Lit module`;
-  const mainTag = opts.tag?.trim() || deriveDefaultModuleTag(folderName);
+  let mainTag = opts.tag?.trim() || deriveDefaultModuleTag(folderName);
+  const relativeModuleDir = path.relative(rootDir, moduleDir).replace(/\\/g, '/');
+
+  if (opts.ctx.inWorkspace) {
+    const existingTags = new Set(discoverWorkspaceComponentTags(opts.ctx).map((e) => e.tag));
+    const parsedInitial = parseComponentSpec(
+      mainTag,
+      undefined,
+      opts.ctx.config.component.styleImportSuffix
+    );
+    const shouldAddId =
+      opts.ctx.config.component.idMode === 'always' ||
+      (opts.ctx.config.component.idMode !== 'off' && existingTags.has(parsedInitial.tag));
+    if (shouldAddId) {
+      const resolved = resolveHierarchicalIdTag({
+        ctx: opts.ctx,
+        desiredTag: parsedInitial.tag,
+        moduleRelPath: relativeModuleDir,
+        existingTags,
+        persist: true,
+      });
+      mainTag = resolved.tag;
+    }
+  }
+
   const mainComponent = parseComponentSpec(
     mainTag,
     undefined,
@@ -256,24 +478,57 @@ export function scaffoldModule(opts: ScaffoldModuleOptions): ScaffoldModuleResul
   );
 
   const rootTsconfigBase = path.join(rootDir, 'tsconfig.base.json');
-  const extendsPath = fs.existsSync(rootTsconfigBase)
+  const baseExists = fs.existsSync(rootTsconfigBase);
+  const extendsPath = baseExists
     ? path.relative(moduleDir, rootTsconfigBase).replace(/\\/g, '/')
     : null;
+  const baseHasLitDefaults = baseExists ? isLitCompatibleBaseTsconfig(rootTsconfigBase) : false;
+
+  const warnings: string[] = [];
+  if (baseExists && !baseHasLitDefaults) {
+    const baseRead = readTsconfigSafe(rootTsconfigBase);
+    const co = baseRead.parsed?.compilerOptions ?? {};
+    if (co.composite === true || co.declarationMap === true || co.emitDeclarationOnly === true) {
+      warnings.push(
+        'tsconfig.base.json define flags de librería/emit (composite/declarationMap/emitDeclarationOnly). Se generaron overrides defensivos en el módulo; ejecuta "lit-nx doctor" para estandarizar el workspace.'
+      );
+    } else {
+      warnings.push(
+        'tsconfig.base.json aún no tiene la configuración base para componentes Lit; ejecuta "lit-nx doctor" si deseas estandarizarla.'
+      );
+    }
+  }
+
+  const viteRendered = renderModuleViteConfigWithTemplate({
+    workspaceRoot: opts.ctx.workspaceRoot ?? rootDir,
+    config: opts.ctx.config,
+    mode,
+  });
 
   const srcDir = path.join(moduleDir, opts.ctx.config.component.defaultDir);
   const files: ScaffoldFileResult[] = [
     writeFileTracked(
       rootDir,
       path.join(moduleDir, 'package.json'),
-      renderModulePackageJson({ packageName, description }),
+      renderModulePackageJson({ packageName, description, mode, scope }),
       opts.force
     ),
     writeFileTracked(
       rootDir,
       path.join(moduleDir, 'tsconfig.json'),
-      renderModuleTsconfigJson(extendsPath),
+      renderModuleTsconfigJson({ extendsPath, baseHasLitDefaults }),
       opts.force
     ),
+    ...(mode === 'external'
+      ? [
+          writeFileTracked(
+            rootDir,
+            path.join(moduleDir, 'tsconfig.lib.json'),
+            renderModuleTsconfigLibJson(),
+            opts.force
+          ),
+        ]
+      : []),
     writeFileTracked(
       rootDir,
       path.join(moduleDir, 'biome.json'),
@@ -283,7 +538,7 @@ export function scaffoldModule(opts: ScaffoldModuleOptions): ScaffoldModuleResul
     writeFileTracked(
       rootDir,
       path.join(moduleDir, 'vite.config.ts'),
-      renderModuleViteConfigTs(),
+      viteRendered.content,
       opts.force
     ),
     writeFileTracked(
@@ -347,11 +602,14 @@ export function scaffoldModule(opts: ScaffoldModuleOptions): ScaffoldModuleResul
   return {
     packageName,
     folderName,
+    mode,
     moduleDir,
     relativeModuleDir: path.relative(rootDir, moduleDir).replace(/\\/g, '/'),
     mainComponent,
+    viteConfigSource: viteRendered.source,
     files,
     workspaceUpdated,
+    warnings,
   };
 }
 

@@ -12,21 +12,44 @@ import {
   scaffoldProject,
   type ProjectConfigStorage,
 } from '../core/scaffold.ts';
+import { migrateComponents } from '../core/migrateComponent.ts';
 import { installSkills, listInstalledSkills, loadSkillsCatalog } from '../core/skills.ts';
+import {
+  convertPackageMode,
+  diagnoseWorkspace,
+  fixWorkspaceConfig,
+  resolveWorkspacePackage,
+  type FixStrategy,
+} from '../core/tsconfigDoctor.ts';
 import {
   ensureVsCodeExtensionInstalled,
   getVsCodeExtensionStatus,
   installVsCodeExtension,
   uninstallVsCodeExtension,
 } from '../core/vscode.ts';
-import { CliError, EXIT_USAGE } from '../core/types.ts';
+import {
+  initViteTemplate,
+  inspectViteTemplateSync,
+  syncViteTemplate,
+} from '../core/viteTemplate.ts';
+import {
+  CliError,
+  EXIT_ERROR,
+  EXIT_USAGE,
+  type ComponentIdMode,
+  type PackageMode,
+} from '../core/types.ts';
 import {
   runComponentWizard,
   runConfigView,
+  runDoctorView,
   runMainMenuLoop,
+  runMigrateView,
   runModuleWizard,
+  runPackageModeView,
   runProjectWizard,
   runSkillsView,
+  runViteTemplateView,
   runVsCodeView,
   runWorkspaceInfoView,
 } from '../ui/launch.tsx';
@@ -229,6 +252,11 @@ export function buildProgram(): Command {
     .argument('[name]', 'Nombre del módulo (ej. login)')
     .option('-t, --type <type>', 'Tipo/prefijo: page | module | api | component | custom', 'custom')
     .option('-p, --prefix <prefix>', 'Prefijo explícito (sobrescribe --type)')
+    .option(
+      '-m, --mode <mode>',
+      'Modo del paquete: internal (monorepo) | external (librería compilable / npm)',
+      'internal'
+    )
     .option('-d, --description <text>', 'Descripción del módulo')
     .option('--dir <folder>', 'Carpeta destino relativa al workspace (default: packages)')
     .option('--tag <tag>', 'Tag inicial del componente principal (ej. page-login)')
@@ -254,11 +282,20 @@ export function buildProgram(): Command {
         });
       }
 
+      const mode = String(opts.mode || 'internal').toLowerCase() as PackageMode;
+      if (mode !== 'internal' && mode !== 'external') {
+        throw new CliError(`Valor inválido para --mode: "${opts.mode}". Usa "internal" o "external".`, {
+          code: 'INVALID_PACKAGE_MODE',
+          exitCode: EXIT_USAGE,
+        });
+      }
+
       const result = scaffoldModule({
         ctx,
         name,
         type: opts.type,
         prefix: opts.prefix,
+        mode,
         description: opts.description,
         targetDir: opts.dir,
         tag: opts.tag,
@@ -282,13 +319,283 @@ export function buildProgram(): Command {
         return;
       }
 
-      console.log(`✓ Módulo ${result.packageName} creado en ${result.relativeModuleDir}`);
-      console.log(`  Componente inicial: <${result.mainComponent.tag}> (${result.files.length} archivos)`);
+      console.log(
+        `✓ Módulo ${result.packageName} [${result.mode}] creado en ${result.relativeModuleDir}`
+      );
+      console.log(
+        `  Componente inicial: <${result.mainComponent.tag}> (${result.files.length} archivos${
+          result.viteConfigSource === 'template' ? ' · vite.config.ts desde vite.template.ts' : ''
+        })`
+      );
       if (result.workspaceUpdated) {
         console.log('  • Se agregó la carpeta al campo workspaces del package.json raíz');
       }
+      for (const w of result.warnings) {
+        console.log(`  ⚠ ${w}`);
+      }
       if (skillsResult) {
         console.log(`  Skills instaladas: ${skillsResult.installed.map((s) => s.id).join(', ')}`);
+      }
+    });
+
+  // ── mode ───────────────────────────────────────────────────────────────────
+  program
+    .command('mode')
+    .alias('package-mode')
+    .description('Convierte un módulo entre librería interna (monorepo) y externa (compilable / npm)')
+    .argument('[package]', 'Nombre del paquete, carpeta o ruta relativa (default: paquete actual)')
+    .option('--to <mode>', 'Modo destino: internal | external')
+    .option('--json', 'Salida JSON')
+    .action(async (pkgSelector: string | undefined, opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const tui = resolveTui(program);
+      const ctx = resolveWorkspaceContext(cwd);
+
+      if (!opts.to) {
+        if (isInteractive({ json, tui })) {
+          const initialPkg = pkgSelector ? resolveWorkspacePackage(ctx, pkgSelector) : null;
+          const msg = await runPackageModeView(ctx, initialPkg);
+          if (msg) console.log(msg);
+          return;
+        }
+        throw new CliError(
+          'Debes indicar el modo destino: lit-nx mode <paquete> --to internal|external',
+          { code: 'MISSING_TARGET_MODE', exitCode: EXIT_USAGE }
+        );
+      }
+
+      const targetMode = String(opts.to).toLowerCase() as PackageMode;
+      if (targetMode !== 'internal' && targetMode !== 'external') {
+        throw new CliError(`Modo inválido "${opts.to}". Usa "internal" o "external".`, {
+          code: 'INVALID_PACKAGE_MODE',
+          exitCode: EXIT_USAGE,
+        });
+      }
+
+      const result = convertPackageMode({
+        ctx,
+        packageSelector: pkgSelector,
+        targetMode,
+      });
+
+      if (json) {
+        emitJson({ ok: true, result });
+        return;
+      }
+
+      console.log(
+        `✓ ${result.packageName} (${result.relativePath}): ${result.previousMode} → ${result.targetMode}`
+      );
+      for (const f of result.files.filter((item) => item.action !== 'skipped')) {
+        console.log(`  • [${f.action}] ${f.relativePath}`);
+      }
+      for (const note of result.notes) {
+        console.log(`  • ${note}`);
+      }
+    });
+
+  // ── doctor ─────────────────────────────────────────────────────────────────
+  program
+    .command('doctor')
+    .alias('check')
+    .description('Detecta incongruencias entre tsconfig.base.json y paquetes, con opciones de solución')
+    .option('--fix', 'Aplica la estrategia de reparación seleccionada')
+    .option(
+      '--strategy <strategy>',
+      'Estrategia para --fix: standardize-base | override-packages',
+      'standardize-base'
+    )
+    .option('--strict', 'Devuelve código de salida 1 si existen errores de configuración')
+    .option('--json', 'Salida JSON')
+    .action(async (opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const tui = resolveTui(program);
+      const ctx = resolveWorkspaceContext(cwd);
+
+      if (!opts.fix && isInteractive({ json, tui })) {
+        const msg = await runDoctorView(ctx);
+        if (msg) console.log(msg);
+        return;
+      }
+
+      if (opts.fix) {
+        const strategy = String(opts.strategy || 'standardize-base') as FixStrategy;
+        if (strategy !== 'standardize-base' && strategy !== 'override-packages') {
+          throw new CliError(
+            `Estrategia inválida "${opts.strategy}". Usa "standardize-base" o "override-packages".`,
+            { code: 'INVALID_FIX_STRATEGY', exitCode: EXIT_USAGE }
+          );
+        }
+
+        const fixed = fixWorkspaceConfig({ ctx, strategy });
+        if (json) {
+          emitJson({ ok: true, fix: fixed });
+          return;
+        }
+
+        console.log(
+          `✓ Reparación (${fixed.strategy}): ${fixed.files.length} archivo(s) actualizados`
+        );
+        console.log(
+          `  Antes: ${fixed.beforeErrors} error(es), ${fixed.beforeWarnings} aviso(s) → Ahora: ${fixed.afterErrors} error(es), ${fixed.afterWarnings} aviso(s)`
+        );
+        for (const f of fixed.files) {
+          console.log(`  • [${f.action}] ${f.relativePath}`);
+        }
+        return;
+      }
+
+      const diagnosis = diagnoseWorkspace(ctx);
+      if (json) {
+        emitJson({ ok: true, diagnosis });
+        if (opts.strict && diagnosis.errorCount > 0) {
+          process.exit(EXIT_ERROR);
+        }
+        return;
+      }
+
+      console.log(
+        `Diagnóstico workspace (${diagnosis.packages.length} paquetes · ${diagnosis.errorCount} error(es) · ${diagnosis.warningCount} aviso(s))`
+      );
+      if (diagnosis.issues.length === 0) {
+        console.log('✓ Sin incongruencias detectadas.');
+        return;
+      }
+
+      for (const issue of diagnosis.issues) {
+        const icon = issue.severity === 'error' ? '✖' : '⚠';
+        console.log(`  ${icon} [${issue.relativePath}] (${issue.code}) ${issue.message}`);
+        console.log(`    → ${issue.suggestion}`);
+      }
+      console.log('');
+      console.log('Opciones de solución:');
+      for (const s of diagnosis.recommendedStrategies) {
+        const rec = s.recommended ? ' (Recomendada)' : '';
+        console.log(`  • lit-nx doctor --fix --strategy ${s.id}${rec}`);
+        console.log(`    ${s.description}`);
+      }
+
+      if (opts.strict && diagnosis.errorCount > 0) {
+        process.exit(EXIT_ERROR);
+      }
+    });
+
+  // ── vite-template ──────────────────────────────────────────────────────────
+  const viteTemplateCmd = program
+    .command('vite-template')
+    .aliases(['vt', 'template'])
+    .description('Gestiona vite.template.ts en la raíz y sincroniza vite.config.ts en módulos')
+    .action(async () => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program);
+      const tui = resolveTui(program);
+      const ctx = resolveWorkspaceContext(cwd);
+
+      if (isInteractive({ json, tui })) {
+        const msg = await runViteTemplateView(ctx);
+        if (msg) console.log(msg);
+        return;
+      }
+
+      const report = inspectViteTemplateSync(ctx);
+      if (json) {
+        emitJson({ ok: true, report });
+        return;
+      }
+
+      console.log(
+        `Plantilla: ${report.templateRelativePath} (${report.templateExists ? 'activa' : 'no existe'})`
+      );
+      for (const p of report.packages) {
+        console.log(`  - ${p.packageName} [${p.mode}] · ${p.status} (${p.relativePath})`);
+      }
+    });
+
+  viteTemplateCmd
+    .command('status')
+    .description('Muestra si vite.template.ts existe y qué módulos están desactualizados')
+    .option('--include-apps', 'Incluir también proyectos dentro de apps/')
+    .option('--json', 'Salida JSON')
+    .action((opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const ctx = resolveWorkspaceContext(cwd);
+      const report = inspectViteTemplateSync(ctx, { includeApps: Boolean(opts.includeApps) });
+
+      if (json) {
+        emitJson({ ok: true, report });
+        return;
+      }
+
+      console.log(
+        `Plantilla: ${report.templateRelativePath} (${report.templateExists ? 'activa' : 'no existe'})`
+      );
+      if (report.templateExists) {
+        console.log(
+          `Módulos: ${report.syncedCount} al día · ${report.outdatedCount} desactualizados · ${report.missingCount} sin vite.config.ts`
+        );
+      }
+      for (const p of report.packages) {
+        console.log(`  - ${p.packageName} [${p.mode}] · ${p.status} (${p.relativePath})`);
+      }
+    });
+
+  viteTemplateCmd
+    .command('init')
+    .description('Crea o actualiza vite.template.ts en la raíz del workspace')
+    .option('--from <package>', 'Copia el vite.config.ts de un módulo existente como plantilla')
+    .option('--force', 'Sobrescribir vite.template.ts si ya existe')
+    .option('--json', 'Salida JSON')
+    .action((opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const ctx = resolveWorkspaceContext(cwd);
+      const res = initViteTemplate({
+        ctx,
+        fromPackage: opts.from,
+        force: Boolean(opts.force),
+      });
+
+      if (json) {
+        emitJson({ ok: true, template: res });
+        return;
+      }
+
+      console.log(
+        `✓ ${res.relativePath} ${res.action === 'created' ? 'creado' : 'actualizado'}${
+          res.sourcePackage ? ` desde ${res.sourcePackage}` : ''
+        }`
+      );
+    });
+
+  viteTemplateCmd
+    .command('sync')
+    .description('Auto-actualiza vite.config.ts en los módulos desde vite.template.ts')
+    .argument('[packages...]', 'Módulos específicos (si se omite, actualiza todos en packages/)')
+    .option('--include-apps', 'Incluir también proyectos dentro de apps/')
+    .option('--json', 'Salida JSON')
+    .action((pkgSelectors: string[], opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const ctx = resolveWorkspaceContext(cwd);
+      const res = syncViteTemplate({
+        ctx,
+        packageSelectors: pkgSelectors.length > 0 ? pkgSelectors : undefined,
+        includeApps: Boolean(opts.includeApps),
+      });
+
+      if (json) {
+        emitJson({ ok: true, sync: res });
+        return;
+      }
+
+      console.log(
+        `✓ Sincronizado desde ${res.templateRelativePath}: ${res.updatedCount} actualizados · ${res.createdCount} creados · ${res.skippedCount} sin cambios`
+      );
+      for (const f of res.files.filter((item) => item.action !== 'skipped')) {
+        console.log(`  • [${f.action}] ${f.relativePath}`);
       }
     });
 
@@ -300,7 +607,14 @@ export function buildProgram(): Command {
     .argument('[name]', 'Nombre del componente (ej. ui-card o card con --prefix ui)')
     .option('-p, --prefix <prefix>', 'Prefijo del componente (ej. ui, page, app)')
     .option('--dir <path>', 'Carpeta destino (relativa a cwd o absoluta)')
+    .option('--export', 'Forzar agregar export * en src/index.ts (incluso en módulos page-*)')
     .option('--no-export', 'No agregar export * en src/index.ts')
+    .option('--with-id', 'Añade automáticamente el ID jerárquico corto del módulo (<tag>-<id>)')
+    .option('--no-id', 'Omite el ID jerárquico automático incluso si component.idMode es always')
+    .option(
+      '--auto-rename',
+      'Si el tag ya existe en otro paquete, usa automáticamente el ID jerárquico corto'
+    )
     .option('--force', 'Sobrescribir archivos existentes')
     .option('--json', 'Salida JSON')
     .action(async (name: string | undefined, opts) => {
@@ -321,12 +635,24 @@ export function buildProgram(): Command {
         );
       }
 
+      const withIdOpt =
+        opts.withId === true ? true : opts.id === false ? false : undefined;
+
+      const exportOpt =
+        process.argv.includes('--export')
+          ? true
+          : opts.export === false
+            ? false
+            : undefined;
+
       const result = scaffoldComponent({
         ctx,
         name,
         prefix: opts.prefix,
         dir: opts.dir,
-        exportFromIndex: opts.export,
+        exportFromIndex: exportOpt,
+        withId: withIdOpt,
+        autoRename: Boolean(opts.autoRename),
         force: Boolean(opts.force),
       });
 
@@ -335,9 +661,73 @@ export function buildProgram(): Command {
         return;
       }
 
+      if (result.renamedFrom) {
+        console.log(
+          `⚠ <${result.renamedFrom}> ya estaba registrado en el proyecto → renombrado con ID jerárquico a <${result.spec.tag}>`
+        );
+      }
       console.log(`✓ Componente <${result.spec.tag}> creado en ${result.targetDir}`);
       for (const f of result.files) {
         console.log(`  • [${f.action}] ${f.relativePath}`);
+      }
+    });
+
+  // ── migrate ────────────────────────────────────────────────────────────────
+  program
+    .command('migrate')
+    .alias('migrate-component')
+    .description(
+      'Migra uno o más componentes a tags con ID jerárquico corto y actualiza todas sus referencias en el proyecto'
+    )
+    .argument('[target]', 'Tag, ruta del archivo del componente o nombre del paquete')
+    .option('--all', 'Migra todos los componentes sin ID jerárquico en el workspace')
+    .option('--to <tag>', 'Tag destino explícito (solo para un componente)')
+    .option('--rename-files', 'También renombra los archivos de la terna (.ts/.logic.ts/.css) y actualiza exports')
+    .option('--dry-run', 'Muestra la vista previa de archivos y referencias sin modificar el disco')
+    .option('--json', 'Salida JSON')
+    .action(async (target: string | undefined, opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const tui = resolveTui(program);
+      const ctx = resolveWorkspaceContext(cwd);
+
+      if (!target && !opts.all && isInteractive({ json, tui })) {
+        const msg = await runMigrateView(ctx);
+        if (msg) console.log(msg);
+        return;
+      }
+
+      const res = migrateComponents({
+        ctx,
+        target,
+        all: Boolean(opts.all),
+        explicitTargetTag: opts.to,
+        renameFiles: Boolean(opts.renameFiles),
+        dryRun: Boolean(opts.dryRun),
+      });
+
+      if (json) {
+        emitJson({ ok: true, migration: res });
+        return;
+      }
+
+      if (res.totalComponents === 0) {
+        console.log('✓ No había componentes pendientes por migrar.');
+        return;
+      }
+
+      const label = res.dryRun ? '[DRY-RUN] Vista previa' : '✓ Migración completada';
+      console.log(
+        `${label}: ${res.totalComponents} componente(s) · ${res.totalReplacements} referencia(s) en ${res.totalFilesAffected} archivo(s)`
+      );
+      for (const m of res.migrations) {
+        console.log(`  • <${m.oldTag}> → <${m.newTag}> (${m.ownerPackage})`);
+        for (const f of m.filesUpdated) {
+          console.log(`      - ${f.relativePath} (${f.occurrences} cambio(s))`);
+        }
+        for (const r of m.filesRenamed) {
+          console.log(`      - [rename] ${r.from} → ${r.to}`);
+        }
       }
     });
 
@@ -496,6 +886,7 @@ export function buildProgram(): Command {
     .option('--scope <scope>', 'Scope del monorepo')
     .option('--packages-dir <dir>', 'Carpeta por defecto de módulos')
     .option('--skills-dir <dir>', 'Carpeta destino de skills')
+    .option('--id-mode <mode>', 'Política de IDs cortos en componentes: always | on-collision | off')
     .option('--json', 'Salida JSON')
     .action((opts) => {
       const cwd = resolveCwd(program);
@@ -509,16 +900,34 @@ export function buildProgram(): Command {
         });
       }
 
+      let idMode: ComponentIdMode = ctx.config.component.idMode;
+      if (opts.idMode !== undefined) {
+        const val = String(opts.idMode).toLowerCase();
+        if (val !== 'always' && val !== 'on-collision' && val !== 'off') {
+          throw new CliError(
+            `Valor inválido para --id-mode: "${opts.idMode}". Usa always, on-collision u off.`,
+            { code: 'INVALID_ID_MODE', exitCode: EXIT_USAGE }
+          );
+        }
+        idMode = val;
+      }
+
       const saved = saveWorkspaceConfig(
         ctx.workspaceRoot ?? cwd,
         {
           scope: opts.scope ?? ctx.config.scope,
           packagesDir: opts.packagesDir ?? ctx.config.packagesDir,
           appsDir: ctx.config.appsDir,
+          viteTemplate: ctx.config.viteTemplate,
+          component: {
+            ...ctx.config.component,
+            idMode,
+          },
           skills: {
             ...ctx.config.skills,
             targetDir: opts.skillsDir ?? ctx.config.skills.targetDir,
           },
+          hierarchyIds: ctx.config.hierarchyIds,
         },
         opts.in
       );
@@ -654,7 +1063,7 @@ export function buildProgram(): Command {
       console.log(`packages (${ctx.packages.length}):`);
       for (const p of ctx.packages) {
         const deps = p.internalDeps.length ? ` -> [${p.internalDeps.join(', ')}]` : '';
-        console.log(`  - ${p.name} (${p.relativePath})${deps}`);
+        console.log(`  - ${p.name} [${p.mode}] (${p.relativePath})${deps}`);
       }
     });
 

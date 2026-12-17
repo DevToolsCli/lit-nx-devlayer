@@ -1,10 +1,13 @@
 import path from 'node:path';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import { parseComponentSpec } from '../../core/naming.ts';
+import { resolveHierarchicalIdTag } from '../../core/hierarchyId.ts';
 import {
+  discoverWorkspaceComponentTags,
   resolveDefaultComponentDir,
   scaffoldComponent,
+  type RegisteredComponentTag,
   type ScaffoldComponentResult,
 } from '../../core/scaffold.ts';
 import type { WorkspaceContext } from '../../core/types.ts';
@@ -20,7 +23,7 @@ import {
   type SelectOption,
 } from '../components.tsx';
 
-type Step = 'dir-pick' | 'dir-custom' | 'name' | 'export' | 'done';
+type Step = 'dir-pick' | 'dir-custom' | 'name' | 'duplicate-confirm' | 'export' | 'done';
 
 export const ComponentWizard: React.FC<{
   ctx: WorkspaceContext;
@@ -32,8 +35,45 @@ export const ComponentWizard: React.FC<{
   const [step, setStep] = useState<Step>('dir-pick');
   const [targetDir, setTargetDir] = useState(defaultDir);
   const [rawName, setRawName] = useState('');
+  const [duplicateInfo, setDuplicateInfo] = useState<{
+    originalTag: string;
+    existing: RegisteredComponentTag;
+    suggestedTag: string;
+  } | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScaffoldComponentResult | null>(null);
+
+  const registeredTags = useMemo(() => discoverWorkspaceComponentTags(ctx), [ctx]);
+
+  const findDuplicateAndSuggestion = (candidateTag: string, destDir: string) => {
+    const existing = registeredTags.find((e) => e.tag === candidateTag);
+    if (!existing) return null;
+    const containingPkg =
+      ctx.packages.find((pkg) => {
+        const rel = path.relative(pkg.absPath, destDir);
+        return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+      }) ?? ctx.currentPackage;
+    const srcDir = containingPkg
+      ? path.join(containingPkg.absPath, ctx.config.component.defaultDir)
+      : null;
+    const relFromSrc = srcDir ? path.relative(srcDir, destDir).replace(/\\/g, '/') : '';
+    const subfoldersFromSrc =
+      relFromSrc && !relFromSrc.startsWith('..') && !path.isAbsolute(relFromSrc)
+        ? relFromSrc.split('/').filter(Boolean)
+        : [];
+    const moduleRelPath =
+      containingPkg?.relativePath ??
+      (ctx.workspaceRoot ? path.relative(ctx.workspaceRoot, destDir).replace(/\\/g, '/') : '.');
+    const resolved = resolveHierarchicalIdTag({
+      ctx,
+      desiredTag: candidateTag,
+      moduleRelPath,
+      subfoldersFromSrc,
+      existingTags: new Set(registeredTags.map((e) => e.tag)),
+      persist: false,
+    });
+    return { originalTag: candidateTag, existing, suggestedTag: resolved.tag };
+  };
 
   useInput((_input, key) => {
     if (step === 'done' && (key.return || key.escape)) {
@@ -136,7 +176,30 @@ export const ComponentWizard: React.FC<{
           preview={(val) => {
             if (!val.trim()) return '<prefijo-nombre>.ts · <prefijo.nombre>.ts · <prefijo-nombre>.css';
             try {
-              const spec = parseComponentSpec(val, undefined, ctx.config.component.styleImportSuffix);
+              let spec = parseComponentSpec(val, undefined, ctx.config.component.styleImportSuffix);
+              if (ctx.inWorkspace && ctx.config.component.idMode === 'always') {
+                const containingPkg =
+                  ctx.packages.find((pkg) => {
+                    const rel = path.relative(pkg.absPath, targetDir);
+                    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+                  }) ?? ctx.currentPackage;
+                const moduleRelPath =
+                  containingPkg?.relativePath ??
+                  (ctx.workspaceRoot ? path.relative(ctx.workspaceRoot, targetDir).replace(/\\/g, '/') : '.');
+                const resolved = resolveHierarchicalIdTag({
+                  ctx,
+                  desiredTag: spec.tag,
+                  moduleRelPath,
+                  existingTags: new Set(registeredTags.map((e) => e.tag)),
+                  persist: false,
+                });
+                spec = parseComponentSpec(resolved.tag, undefined, ctx.config.component.styleImportSuffix);
+                return `${spec.viewFile} · ${spec.logicFile} · ${spec.styleFile} (ID: ${resolved.id})`;
+              }
+              const dup = findDuplicateAndSuggestion(spec.tag, targetDir);
+              if (dup) {
+                return `⚠ Ya existe en ${dup.existing.packageName} → ID sugerido: <${dup.suggestedTag}>`;
+              }
               return `${spec.viewFile} · ${spec.logicFile} · ${spec.styleFile} (${spec.className})`;
             } catch (e) {
               return (e as Error).message;
@@ -151,20 +214,67 @@ export const ComponentWizard: React.FC<{
             }
           }}
           onSubmit={(val) => {
-            setRawName(val.trim());
+            const spec = parseComponentSpec(val.trim(), undefined, ctx.config.component.styleImportSuffix);
+            const dup = findDuplicateAndSuggestion(spec.tag, targetDir);
+            if (dup) {
+              setDuplicateInfo(dup);
+              setStep('duplicate-confirm');
+              return;
+            }
+            setDuplicateInfo(null);
+            setRawName(spec.tag);
             setStep('export');
           }}
           onCancel={() => setStep('dir-pick')}
         />
       ) : null}
 
+      {step === 'duplicate-confirm' && duplicateInfo ? (
+        <CompactConfirm
+          title={`⚠ <${duplicateInfo.originalTag}> ya está registrado en el proyecto`}
+          lines={[
+            `  Existente: ${duplicateInfo.existing.packageName} (${duplicateInfo.existing.relativePath})`,
+            `  Jerarquía propuesta: <${duplicateInfo.suggestedTag}>`,
+          ]}
+          confirmLabel={`Usar <${duplicateInfo.suggestedTag}>`}
+          cancelLabel="Cambiar nombre"
+          defaultConfirm={true}
+          onResult={(acceptHierarchy) => {
+            if (acceptHierarchy) {
+              setRawName(duplicateInfo.suggestedTag);
+              setDuplicateInfo(null);
+              setStep('export');
+            } else {
+              setRawName(duplicateInfo.originalTag);
+              setDuplicateInfo(null);
+              setStep('name');
+            }
+          }}
+        />
+      ) : null}
+
       {step === 'export' ? (
         <CompactConfirm
-          title="3/3 · ¿Re-exportar en src/index.ts si existe?"
-          lines={[`  <${rawName}> → ${targetDir}`]}
-          confirmLabel="Sí, exportar"
-          cancelLabel="No"
-          defaultConfirm={true}
+          title="3/3 · ¿Exponer en src/index.ts?"
+          lines={[
+            `  <${rawName}> → ${targetDir}`,
+            ...(ctx.packages.some(
+              (p) =>
+                p.folderName.startsWith('page-') &&
+                !path.relative(p.absPath, targetDir).startsWith('..')
+            )
+              ? ['  (Módulo page-*: normalmente solo se expone el componente de entrada)']
+              : []),
+          ]}
+          confirmLabel="Sí, exponer"
+          cancelLabel="No, privado"
+          defaultConfirm={
+            !ctx.packages.some(
+              (p) =>
+                p.folderName.startsWith('page-') &&
+                !path.relative(p.absPath, targetDir).startsWith('..')
+            )
+          }
           onResult={(ok) => runCreate(ok)}
         />
       ) : null}

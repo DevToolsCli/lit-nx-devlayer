@@ -101,32 +101,54 @@ frontend-web/
 └── packages/.gitkeep`,
     },
     module: {
-      title: 'lit-nx module · Paquete limpio sin boilerplate',
-      cmd: 'lit-nx module login --type page --description "Pantalla de acceso"',
-      output: `$ lit-nx module login --type page --description "Pantalla de acceso"
-✓ Módulo @org/page-login creado en packages/page-login
-  Componente inicial: <page-login> (12 archivos)
+      title: 'lit-nx module / mode · Interno o librería externa compilable',
+      cmd: 'lit-nx module ui-kit --type component --mode external',
+      output: `$ lit-nx module login --type page --mode internal
+✓ Módulo @org/page-login [internal] creado en packages/page-login
+  Componente inicial: <page-login> (12 archivos · vite.config.ts desde vite.template.ts)
 
-packages/page-login/
-├── biome.json          # propio del paquete
-├── tsconfig.json       # extends: ../../tsconfig.base.json
-├── vite.config.ts      # limpio, sin plugins acoplados
-├── package.json        # main/types -> ./src/index.ts
-└── src/
-    ├── index.ts        # export * from "./page-login";
-    ├── page-login.ts
-    ├── page.login.ts
-    └── page-login.css`,
+$ lit-nx module ui-kit --type component --mode external
+✓ Módulo @org/component-ui-kit [external] creado en packages/component-ui-kit
+  Vite Library Mode (dist/index.js) + tsconfig.lib.json (dist/*.d.ts) + @org/source
+
+# Cambiar de opinión más adelante sin perder tus plugins de Vite:
+$ lit-nx mode page-login --to external`,
     },
     component: {
-      title: 'lit-nx component · Terna vista / lógica / estilos',
-      cmd: 'lit-nx component ui-login-card --dir packages/page-login/src --json',
-      output: `$ lit-nx component ui-login-card --dir packages/page-login/src
-✓ Componente <ui-login-card> creado en packages/page-login/src
-  • [created] packages/page-login/src/ui-login-card.ts
-  • [created] packages/page-login/src/ui.login-card.ts
-  • [created] packages/page-login/src/ui-login-card.css
-  • [updated] packages/page-login/src/index.ts`,
+      title: 'lit-nx component / migrate · Terna Lit + IDs jerárquicos cortos',
+      cmd: 'lit-nx migrate motor-modal --dry-run',
+      output: `$ lit-nx component ui-card --dir packages/page-login/src --with-id
+✓ Componente <ui-card-k4> creado en packages/page-login/src
+  • [created] packages/page-login/src/ui-card-k4.ts
+  • [created] packages/page-login/src/ui.card-k4.ts
+  • [created] packages/page-login/src/ui-card-k4.css
+
+# Migrar un componente existente actualizando referencias en todo el proyecto:
+$ lit-nx migrate motor-modal --dry-run
+[DRY-RUN] Vista previa: 1 componente(s) · 4 referencia(s) en 2 archivo(s)
+  • <motor-modal> → <motor-modal-m7> (@org/registro-vehiculos)`,
+    },
+    doctor: {
+      title: 'lit-nx doctor · Diagnóstico y reparación de tsconfig y modos',
+      cmd: 'lit-nx doctor --fix --strategy standardize-base',
+      output: `$ lit-nx doctor
+Diagnóstico workspace (6 paquetes · 2 error(es) · 2 aviso(s))
+  ✖ [tsconfig.base.json] (BASE_EMIT_FLAGS_CONFLICT) composite/declarationMap en raíz
+  ✖ [packages/page-login/tsconfig.json] (PKG_DECLARATION_MAP_CONFLICT) TS5069
+
+Opciones de solución:
+  • lit-nx doctor --fix --strategy standardize-base   (Recomendada: base Lit limpia)
+  • lit-nx doctor --fix --strategy override-packages  (Sin tocar tsconfig.base.json)`,
+    },
+    viteTemplate: {
+      title: 'lit-nx vite-template · Plantilla compartida para módulos',
+      cmd: 'lit-nx vite-template sync',
+      output: `$ lit-nx vite-template init --from page-login
+✓ vite.template.ts creado desde @org/page-login
+
+# Propaga cambios a packages/* preservando build.lib en librerías externas:
+$ lit-nx vite-template sync
+✓ Sincronizado desde vite.template.ts: 4 actualizados · 0 creados · 2 sin cambios`,
     },
     skills: {
       title: 'lit-nx skills · Catálogo desde GitHub Pages',
@@ -147,12 +169,12 @@ $ lit-nx skills install ui-design-basics lit-component-triplet
       output: `$ lit-nx vscode status
 Editor: code (disponible)
 Extensión: devtoolscli.lit-nx-devlayer
-Versión en lit-nx: v0.1.0
-Estado: instalada v0.1.0 (al día)
+Versión en lit-nx: v0.3.0
+Estado: instalada v0.3.0 (al día)
 
 # Si deseas descargar el .vsix directo desde GitHub Pages:
 $ lit-nx vscode install --remote
-✓ Extensión devtoolscli.lit-nx-devlayer@0.1.0 instalada/actualizada en code (remote).`,
+✓ Extensión devtoolscli.lit-nx-devlayer@0.3.0 instalada/actualizada en code (remote).`,
     },
     info: {
       title: 'lit-nx info · Inspección JSON para scripts y agentes',

@@ -21,7 +21,7 @@
       <a class="brand" href="#">
         <img src="./favicon.svg" alt="" width="26" height="26" />
         <span>lit-nx</span>
-        <span class="brand-tag" id="release-badge">v0.2.0</span>
+        <span class="brand-tag" id="release-badge">v0.3.0</span>
       </a>
 
       <nav class="nav" aria-label="Navegación principal">
@@ -118,14 +118,14 @@
             <div class="preview-body">
               <div class="tui-title">lit-nx · Menú principal · @org/source (@org)</div>
               <div class="tui-row active">❯ 1. Crear componente Lit [page-login]</div>
-              <div class="tui-row">  2. Crear módulo (package) <span class="tui-dim">— packages/</span></div>
-              <div class="tui-row">  3. Crear proyecto Nx + Lit</div>
-              <div class="tui-row">  4. Instalar / explorar skills <span class="tui-dim">— .agents/skills</span></div>
-              <div class="tui-row">  5. Extensión VS Code <span class="tui-dim">— .vsix integrada</span></div>
-              <div class="tui-row">  6. Configuración <span class="tui-dim">— nx-lit.json / package.json</span></div>
+              <div class="tui-row">  2. Migrar componentes a ID jerárquico <span class="tui-dim">— always</span></div>
+              <div class="tui-row">  3. Crear módulo (package) <span class="tui-dim">— interno / externo</span></div>
+              <div class="tui-row">  4. Modo de módulo (interno ↔ externo)</div>
+              <div class="tui-row">  5. Plantilla vite.template.ts <span class="tui-dim">— OK</span></div>
+              <div class="tui-row">  6. Diagnosticar / reparar tsconfig <span class="tui-dim">— OK</span></div>
               <div class="tui-row" style="margin-top:8px;">
                 <span class="tui-ok">✓</span>
-                <span>packages/page-login/src/{page-login.ts, page.login.ts, page-login.css}</span>
+                <span>packages/page-login/src/{ui-card-k4.ts, ui.card-k4.ts, ui-card-k4.css}</span>
               </div>
             </div>
             <div class="preview-graph">
@@ -218,14 +218,14 @@
             <p>Cada módulo mantiene su propio <code>biome.json</code> para que el formateo y lint sigan funcionando al abrir carpetas enfocadas.</p>
           </article>
           <article class="card">
-            <span class="card-mono">03 · TypeScript seco</span>
-            <h3>Herencia desde raíz</h3>
-            <p>Cada paquete extiende automáticamente la ruta relativa exacta a <code>tsconfig.base.json</code> con overrides mínimos de Vite.</p>
+            <span class="card-mono">03 · TypeScript y modos</span>
+            <h3>Interno o librería externa</h3>
+            <p><code>tsconfig.base.json</code> limpio para Lit, diagnóstico automático (<code>lit-nx doctor</code>) y conversión en cualquier momento entre módulo interno y librería compilable (<code>dist/</code>).</p>
           </article>
           <article class="card">
-            <span class="card-mono">04 · Cero acoplamiento</span>
-            <h3>Stack desacoplado</h3>
-            <p>Logs, OpenAPI, mocks y demo proxy viven en paquetes <code>@dev_tools_cli/*</code> separados; los módulos nacen limpios.</p>
+            <span class="card-mono">04 · IDs y vite.template.ts</span>
+            <h3>Escalabilidad sin colisiones</h3>
+            <p>IDs jerárquicos cortos (<code>&lt;ui-card-k4&gt;</code>) con migración global de referencias y plantilla opcional <code>vite.template.ts</code> sincronizable en todos tus módulos.</p>
           </article>
         </div>
       </div>
@@ -250,12 +250,20 @@
               <small>Monorepo Nx + Lit desde cero</small>
             </button>
             <button class="cli-tab" role="tab" type="button" data-cli-tab="module" aria-selected="true">
-              lit-nx module
-              <small>Módulo limpio (page, module, api...)</small>
+              lit-nx module / mode
+              <small>Interno o librería compilable</small>
             </button>
             <button class="cli-tab" role="tab" type="button" data-cli-tab="component" aria-selected="false">
-              lit-nx component
-              <small>Terna Lit vista / lógica / CSS</small>
+              lit-nx component / migrate
+              <small>Terna Lit + IDs jerárquicos cortos</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="doctor" aria-selected="false">
+              lit-nx doctor
+              <small>Diagnóstico y reparación tsconfig</small>
+            </button>
+            <button class="cli-tab" role="tab" type="button" data-cli-tab="viteTemplate" aria-selected="false">
+              lit-nx vite-template
+              <small>Plantilla vite.template.ts compartida</small>
             </button>
             <button class="cli-tab" role="tab" type="button" data-cli-tab="skills" aria-selected="false">
               lit-nx skills
@@ -264,10 +272,6 @@
             <button class="cli-tab" role="tab" type="button" data-cli-tab="vscode" aria-selected="false">
               lit-nx vscode
               <small>Instalar/actualizar .vsix</small>
-            </button>
-            <button class="cli-tab" role="tab" type="button" data-cli-tab="info" aria-selected="false">
-              lit-nx info
-              <small>Contexto y grafo en JSON</small>
             </button>
           </div>
 
@@ -297,30 +301,30 @@
 
         <div class="cards-3">
           <article class="card">
-            <span class="card-mono">Autocomplete + QuickFix</span>
-            <h3>Imports entre paquetes con auto-enlace</h3>
+            <span class="card-mono">Autocomplete @scope / @lit</span>
+            <h3>Inserción contextual y auto-enlace discreto</h3>
             <p>
-              Sugiere los paquetes del workspace dentro de <code>import</code> y <code>export</code>.
-              Solo al confirmar la sugerencia agrega la dependencia al <code>package.json</code>
-              consumidor y ejecuta el <code>install</code> en la raíz Nx con progreso en la barra de estado.
+              Escribe <code>@org</code> (tu scope) o <code>@lit</code> para listar componentes expuestos de otros
+              paquetes: inserta <code>&lt;tag&gt;</code> dentro de <code>lit.html</code>, propiedad en clase o
+              <code>document.createElement</code> en métodos, agrega el <code>import</code> y enlaza en la raíz Nx solo si hace falta.
             </p>
           </article>
           <article class="card">
-            <span class="card-mono">Webview nativo</span>
-            <h3>Panel visual de grafo de dependencias</h3>
+            <span class="card-mono">Panel lateral + Exposición</span>
+            <h3>Activity Bar "Lit Nx" en dos secciones</h3>
             <p>
-              Layout topológico por capas adaptado al tema de VS Code, filtro por nombre, detección
-              de ciclos y accesos rápidos a <code>package.json</code>, <code>src/index.ts</code> y
-              creación de componentes.
+              Gestiona con 1 clic qué componentes del módulo activo se exponen en <code>src/index.ts</code>
+              (los <code>page-*</code> mantienen subcomponentes privados por defecto) y consulta el catálogo
+              completo de módulos y componentes del proyecto.
             </p>
           </article>
           <article class="card">
-            <span class="card-mono">Menú contextual</span>
-            <h3>Nuevo componente Lit desde el explorador</h3>
+            <span class="card-mono">Diagnósticos + Grafo + Migración</span>
+            <h3>QuickFixes en vivo y migración global</h3>
             <p>
-              Clic derecho en cualquier carpeta → <code>lit-nx: Nuevo componente Lit...</code>.
-              Delega directamente en <code>lit-nx component --json</code> para mantener una sola
-              fuente de verdad en los templates.
+              Detecta incongruencias de <code>tsconfig</code> y tags duplicados con QuickFixes en el editor,
+              migra componentes a IDs jerárquicos cortos actualizando referencias en todo el proyecto,
+              sincroniza <code>vite.template.ts</code> y explora el grafo de dependencias.
             </p>
           </article>
         </div>

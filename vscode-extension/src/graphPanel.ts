@@ -6,6 +6,9 @@ import type { WorkspaceIndex } from './workspace.ts';
 export interface GraphPanelCallbacks {
   onRefresh: () => WorkspaceIndex | null;
   onCreateComponentInDir: (targetDir: string) => void;
+  onChangeModuleMode: (packageName: string) => void;
+  onDiagnoseWorkspace: () => void;
+  onSyncViteTemplate: () => void;
 }
 
 export class DependencyGraphPanel {
@@ -26,7 +29,7 @@ export class DependencyGraphPanel {
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
 
     this.panel.webview.onDidReceiveMessage(
-      async (msg: { type?: string; absPath?: string; entryPoint?: string | null }) => {
+      async (msg: { type?: string; absPath?: string; entryPoint?: string | null; packageName?: string }) => {
         if (msg.type === 'ready') {
           this.postGraphData();
           return;
@@ -53,6 +56,18 @@ export class DependencyGraphPanel {
         }
         if (msg.type === 'createComponent' && msg.absPath) {
           this.callbacks.onCreateComponentInDir(path.join(msg.absPath, 'src'));
+          return;
+        }
+        if (msg.type === 'changeMode' && msg.packageName) {
+          this.callbacks.onChangeModuleMode(msg.packageName);
+          return;
+        }
+        if (msg.type === 'diagnose') {
+          this.callbacks.onDiagnoseWorkspace();
+          return;
+        }
+        if (msg.type === 'syncViteTemplate') {
+          this.callbacks.onSyncViteTemplate();
         }
       },
       null,
@@ -329,6 +344,8 @@ export class DependencyGraphPanel {
       <span class="title" id="ws-title">lit-nx · Grafo</span>
       <span class="meta" id="ws-meta">Cargando...</span>
       <span class="cycle-pill" id="ws-cycles" style="display:none"></span>
+      <button id="diagnose" title="Diagnosticar y reparar tsconfig y modos">Config</button>
+      <button id="vite-template" title="Gestionar y sincronizar vite.template.ts">Vite template</button>
       <span class="spacer"></span>
       <input class="search" id="search" type="text" placeholder="Filtrar paquetes..." />
       <button id="zoom-out" title="Alejar">−</button>
@@ -363,6 +380,12 @@ export class DependencyGraphPanel {
 
     document.getElementById('refresh').addEventListener('click', () => {
       vscode.postMessage({ type: 'refresh' });
+    });
+    document.getElementById('diagnose').addEventListener('click', () => {
+      vscode.postMessage({ type: 'diagnose' });
+    });
+    document.getElementById('vite-template').addEventListener('click', () => {
+      vscode.postMessage({ type: 'syncViteTemplate' });
     });
     document.getElementById('zoom-in').addEventListener('click', () => {
       zoom = Math.min(2, +(zoom + 0.15).toFixed(2));
@@ -447,17 +470,32 @@ export class DependencyGraphPanel {
         ? scripts.map((s) => '<span class="script-tag">' + escapeHtml(s) + '</span>').join('')
         : '<span class="meta">Sin scripts</span>';
 
+      const modeLabel =
+        pkg.mode === 'external'
+          ? 'Librería externa (compilable)'
+          : pkg.mode === 'incongruent'
+            ? '⚠ Configuración incongruente'
+            : 'Librería interna (monorepo)';
+
+      const issuesHtml = (pkg.configIssues && pkg.configIssues.length)
+        ? '<div class="ins-section"><h4>Incongruencias (' + pkg.configIssues.length + ')</h4><div class="dep-list">' +
+            pkg.configIssues.map((iss) => '<div class="meta">' + (iss.severity === 'error' ? '✖ ' : '⚠ ') + escapeHtml(iss.message) + '</div>').join('') +
+          '</div></div>'
+        : '';
+
       inspector.innerHTML =
         '<div>' +
           '<div class="ins-title">' + escapeHtml(pkg.name) + '</div>' +
-          '<div class="ins-sub">' + escapeHtml(pkg.relativePath) + '</div>' +
+          '<div class="ins-sub">' + escapeHtml(pkg.relativePath) + ' · ' + escapeHtml(modeLabel) + '</div>' +
         '</div>' +
         (pkg.description ? '<div class="ins-desc">' + escapeHtml(pkg.description) + '</div>' : '') +
         '<div class="ins-actions">' +
           '<button class="primary" id="act-pkg">Abrir package.json</button>' +
           (pkg.entryPoint ? '<button id="act-entry">Abrir entrada</button>' : '') +
+          '<button id="act-mode">Cambiar modo</button>' +
           '<button id="act-comp">Nuevo componente Lit</button>' +
         '</div>' +
+        issuesHtml +
         '<div class="ins-section"><h4>Depende de (' + pkg.internalDeps.length + ')</h4><div class="dep-list">' + depsHtml + '</div></div>' +
         '<div class="ins-section"><h4>Usado por (' + pkg.dependents.length + ')</h4><div class="dep-list">' + usedByHtml + '</div></div>' +
         '<div class="ins-section"><h4>Scripts</h4><div class="scripts">' + scriptsHtml + '</div></div>';
@@ -467,6 +505,9 @@ export class DependencyGraphPanel {
       });
       document.getElementById('act-entry')?.addEventListener('click', () => {
         vscode.postMessage({ type: 'openEntry', entryPoint: pkg.entryPoint });
+      });
+      document.getElementById('act-mode')?.addEventListener('click', () => {
+        vscode.postMessage({ type: 'changeMode', packageName: pkg.name });
       });
       document.getElementById('act-comp')?.addEventListener('click', () => {
         vscode.postMessage({ type: 'createComponent', absPath: pkg.absPath });
@@ -495,6 +536,23 @@ export class DependencyGraphPanel {
       const edgeCount = allPackages.reduce((acc, p) => acc + p.internalDeps.length, 0);
       titleEl.textContent = graphData.workspaceName;
       metaEl.textContent = allPackages.length + ' paquetes · ' + edgeCount + ' enlaces';
+
+      const diagnoseBtn = document.getElementById('diagnose');
+      const cfgIssues = graphData.configIssues || [];
+      if (cfgIssues.length > 0) {
+        diagnoseBtn.textContent = '⚠ Config (' + cfgIssues.length + ')';
+      } else {
+        diagnoseBtn.textContent = '✓ Config OK';
+      }
+
+      const viteBtn = document.getElementById('vite-template');
+      if (!graphData.viteTemplateExists) {
+        viteBtn.textContent = '+ vite.template.ts';
+      } else if (graphData.viteTemplateOutdatedCount > 0) {
+        viteBtn.textContent = '↻ Vite (' + graphData.viteTemplateOutdatedCount + ')';
+      } else {
+        viteBtn.textContent = '✓ Vite template';
+      }
 
       if (graphData.cycles && graphData.cycles.length > 0) {
         cyclesEl.style.display = 'inline-block';
@@ -588,7 +646,9 @@ export class DependencyGraphPanel {
         const cls = 'node' + (isSelected ? ' selected' : '') + (isDimmed ? ' dimmed' : '') + (isCycle ? ' cycle' : '');
         const label = name.length > 26 ? name.slice(0, 25) + '…' : name;
         const rel = pkg.relativePath.length > 28 ? pkg.relativePath.slice(0, 27) + '…' : pkg.relativePath;
-        const badge = '→' + pkg.internalDeps.length + '  ←' + pkg.dependents.length;
+        const modeShort =
+          pkg.mode === 'external' ? 'ext' : pkg.mode === 'incongruent' ? '⚠' : 'int';
+        const badge = modeShort + ' · →' + pkg.internalDeps.length + '  ←' + pkg.dependents.length;
 
         nodesMarkup +=
           '<g class="' + cls + '" data-node="' + escapeHtml(name) + '" transform="translate(' + pos.x + ',' + pos.y + ')">' +

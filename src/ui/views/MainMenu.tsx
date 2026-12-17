@@ -1,11 +1,17 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Box, useApp, useInput } from 'ink';
+import { diagnoseWorkspace } from '../../core/tsconfigDoctor.ts';
+import { inspectViteTemplateSync } from '../../core/viteTemplate.ts';
 import type { WorkspaceContext } from '../../core/types.ts';
 import { FooterBar, HeaderBar, SelectList, type SelectOption } from '../components.tsx';
 
 export type MainMenuAction =
   | 'component'
+  | 'migrate'
   | 'module'
+  | 'mode'
+  | 'vite-template'
+  | 'doctor'
   | 'project'
   | 'skills'
   | 'vscode'
@@ -20,12 +26,43 @@ export const MainMenu: React.FC<{
 }> = ({ ctx, statusMessage, onSelect }) => {
   const { exit } = useApp();
 
+  const doctorSummary = useMemo(() => {
+    if (!ctx.inWorkspace) return null;
+    try {
+      const diag = diagnoseWorkspace(ctx);
+      return { errors: diag.errorCount, warnings: diag.warningCount };
+    } catch {
+      return null;
+    }
+  }, [ctx]);
+
+  const viteTemplateBadge = useMemo(() => {
+    if (!ctx.inWorkspace) return undefined;
+    try {
+      const rep = inspectViteTemplateSync(ctx);
+      if (!rep.templateExists) return 'sin plantilla';
+      const pending = rep.outdatedCount + rep.missingCount;
+      return pending > 0 ? `${pending} desact.` : 'OK';
+    } catch {
+      return undefined;
+    }
+  }, [ctx]);
+
   useInput((input) => {
     if (input === 'q' || input === 'Q') {
       onSelect('exit');
       exit();
     }
   });
+
+  const doctorBadge =
+    doctorSummary && doctorSummary.errors > 0
+      ? `${doctorSummary.errors} err`
+      : doctorSummary && doctorSummary.warnings > 0
+        ? `${doctorSummary.warnings} avisos`
+        : doctorSummary
+          ? 'OK'
+          : undefined;
 
   const options: SelectOption<MainMenuAction>[] = [
     {
@@ -35,9 +72,33 @@ export const MainMenu: React.FC<{
       badge: ctx.currentPackage ? ctx.currentPackage.folderName : undefined,
     },
     {
+      value: 'migrate',
+      label: 'Migrar componentes a ID jerárquico',
+      hint: 'Renombra tags a <tag>-<id> y actualiza referencias en todo el proyecto',
+      badge: ctx.config.component.idMode,
+    },
+    {
       value: 'module',
       label: 'Crear módulo (package)',
-      hint: `Esqueleto limpio en ${ctx.config.packagesDir}/ (page, module, api, component, libre)`,
+      hint: `Interno o librería externa compilable en ${ctx.config.packagesDir}/`,
+    },
+    {
+      value: 'mode',
+      label: 'Modo de módulo (interno ↔ externo)',
+      hint: 'Convertir cualquier paquete entre consumo interno y librería compilable',
+      badge: ctx.currentPackage ? ctx.currentPackage.mode : undefined,
+    },
+    {
+      value: 'vite-template',
+      label: 'Plantilla vite.template.ts',
+      hint: 'Crear o auto-actualizar vite.config.ts en los módulos desde la raíz',
+      badge: viteTemplateBadge,
+    },
+    {
+      value: 'doctor',
+      label: 'Diagnosticar / reparar tsconfig',
+      hint: 'Detecta incongruencias entre tsconfig.base.json y paquetes con opciones de solución',
+      badge: doctorBadge,
     },
     {
       value: 'project',
@@ -96,7 +157,7 @@ export const MainMenu: React.FC<{
       <FooterBar
         status={statusMessage}
         statusColor={statusMessage?.startsWith('✖') ? 'red' : 'green'}
-        hint="↑/↓ mover · Enter seleccionar · 1-8 atajo · q/Esc salir"
+        hint="↑/↓ mover · Enter seleccionar · 1-9 atajo · q/Esc salir"
       />
     </Box>
   );

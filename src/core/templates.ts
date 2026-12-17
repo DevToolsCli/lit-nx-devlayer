@@ -1,5 +1,5 @@
 import type { ParsedComponentSpec } from './naming.ts';
-import type { LitNxConfig } from './types.ts';
+import type { LitNxConfig, PackageMode } from './types.ts';
 
 export function renderComponentViewTs(spec: ParsedComponentSpec): string {
   return `import * as lit from "lit";
@@ -55,7 +55,49 @@ export function renderComponentStyleCss(_spec: ParsedComponentSpec): string {
 export function renderModulePackageJson(opts: {
   packageName: string;
   description: string;
+  mode?: PackageMode;
+  scope?: string;
 }): string {
+  const mode: PackageMode = opts.mode ?? 'internal';
+  const scope =
+    opts.scope ??
+    (opts.packageName.startsWith('@') && opts.packageName.includes('/')
+      ? opts.packageName.slice(0, opts.packageName.indexOf('/'))
+      : '@org');
+
+  if (mode === 'external') {
+    const pkg = {
+      name: opts.packageName,
+      private: false,
+      version: '0.1.0',
+      description: opts.description,
+      type: 'module',
+      main: './dist/index.js',
+      module: './dist/index.js',
+      types: './dist/index.d.ts',
+      exports: {
+        '.': {
+          [`${scope}/source`]: './src/index.ts',
+          types: './dist/index.d.ts',
+          import: './dist/index.js',
+        },
+      },
+      files: ['dist'],
+      scripts: {
+        dev: 'vite',
+        build: 'vite build && tsc -p tsconfig.lib.json',
+        preview: 'vite preview --mode mock',
+        demo: 'vite preview --mode demo --host',
+        typecheck: 'tsc --noEmit',
+        lint: 'biome check .',
+      },
+      peerDependencies: {
+        lit: '^3.0.0',
+      },
+    };
+    return `${JSON.stringify(pkg, null, 2)}\n`;
+  }
+
   const pkg = {
     name: opts.packageName,
     private: true,
@@ -82,29 +124,77 @@ export function renderModulePackageJson(opts: {
   return `${JSON.stringify(pkg, null, 2)}\n`;
 }
 
-export function renderModuleTsconfigJson(extendsPath: string | null): string {
+export function renderModuleTsconfigJson(
+  extendsPathOrOpts:
+    | string
+    | null
+    | {
+        extendsPath: string | null;
+        baseHasLitDefaults?: boolean;
+      }
+): string {
+  const opts =
+    typeof extendsPathOrOpts === 'object' && extendsPathOrOpts !== null
+      ? extendsPathOrOpts
+      : { extendsPath: extendsPathOrOpts, baseHasLitDefaults: false };
+
   const base: Record<string, unknown> = {};
-  if (extendsPath) {
-    base.extends = extendsPath;
+  if (opts.extendsPath) {
+    base.extends = opts.extendsPath;
   }
-  base.compilerOptions = {
-    target: 'ES2023',
-    experimentalDecorators: true,
-    useDefineForClassFields: false,
-    module: 'ESNext',
-    moduleResolution: 'bundler',
-    lib: ['ES2023', 'DOM', 'DOM.Iterable'],
-    types: ['vite/client'],
-    allowImportingTsExtensions: true,
-    verbatimModuleSyntax: true,
-    moduleDetection: 'force',
-    noEmit: true,
-    emitDeclarationOnly: false,
-    composite: false,
-    skipLibCheck: true,
-  };
+
+  if (opts.extendsPath && opts.baseHasLitDefaults) {
+    base.compilerOptions = {
+      types: ['vite/client'],
+      allowImportingTsExtensions: true,
+      composite: false,
+      declaration: false,
+      declarationMap: false,
+      emitDeclarationOnly: false,
+      noEmit: true,
+    };
+  } else {
+    base.compilerOptions = {
+      target: 'ES2023',
+      experimentalDecorators: true,
+      useDefineForClassFields: false,
+      module: 'ESNext',
+      moduleResolution: 'bundler',
+      lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+      types: ['vite/client'],
+      allowArbitraryExtensions: true,
+      allowImportingTsExtensions: true,
+      verbatimModuleSyntax: true,
+      moduleDetection: 'force',
+      composite: false,
+      declaration: false,
+      declarationMap: false,
+      emitDeclarationOnly: false,
+      noEmit: true,
+      skipLibCheck: true,
+    };
+  }
+
   base.include = ['src'];
   return `${JSON.stringify(base, null, 2)}\n`;
+}
+
+export function renderModuleTsconfigLibJson(): string {
+  const tsconfig = {
+    extends: './tsconfig.json',
+    compilerOptions: {
+      composite: false,
+      noEmit: false,
+      declaration: true,
+      declarationMap: true,
+      emitDeclarationOnly: true,
+      allowImportingTsExtensions: false,
+      rootDir: './src',
+      outDir: './dist',
+    },
+    include: ['src'],
+  };
+  return `${JSON.stringify(tsconfig, null, 2)}\n`;
 }
 
 export function renderModuleBiomeJson(): string {
@@ -145,7 +235,32 @@ export function renderModuleBiomeJson(): string {
 `;
 }
 
-export function renderModuleViteConfigTs(): string {
+export function renderModuleViteConfigTs(mode: PackageMode = 'internal'): string {
+  if (mode === 'external') {
+    return `import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+\tbuild: {
+\t\tlib: {
+\t\t\tentry: fileURLToPath(new URL("./src/index.ts", import.meta.url)),
+\t\t\tformats: ["es"],
+\t\t\tfileName: () => "index.js",
+\t\t},
+\t\trollupOptions: {
+\t\t\texternal: [/^lit(\\/.*)?$/],
+\t\t},
+\t},
+\tserver: {
+\t\tallowedHosts: true,
+\t},
+\tpreview: {
+\t\tallowedHosts: true,
+\t},
+});
+`;
+  }
+
   return `import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -298,14 +413,17 @@ export function renderRootNxJson(packagesDir: string): string {
 export function renderRootTsconfigBaseJson(scope: string): string {
   const tsconfig = {
     compilerOptions: {
-      composite: true,
-      declarationMap: true,
-      emitDeclarationOnly: true,
+      target: 'ES2023',
+      lib: ['ES2023', 'DOM', 'DOM.Iterable'],
+      experimentalDecorators: true,
+      useDefineForClassFields: false,
+      module: 'ESNext',
+      moduleResolution: 'bundler',
+      allowArbitraryExtensions: true,
+      verbatimModuleSyntax: true,
+      moduleDetection: 'force',
       importHelpers: true,
       isolatedModules: true,
-      lib: ['es2023'],
-      module: 'nodenext',
-      moduleResolution: 'nodenext',
       noEmitOnError: true,
       noFallthroughCasesInSwitch: true,
       noImplicitOverride: true,
@@ -313,7 +431,6 @@ export function renderRootTsconfigBaseJson(scope: string): string {
       noUnusedLocals: true,
       skipLibCheck: true,
       strict: true,
-      target: 'es2023',
       customConditions: [`${scope}/source`],
       noUncheckedSideEffectImports: false,
     },

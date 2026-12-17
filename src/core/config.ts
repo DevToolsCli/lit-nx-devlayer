@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { detectPackageModeQuick } from './tsconfigDoctor.ts';
 import {
   CliError,
   type ConfigSource,
@@ -25,15 +26,19 @@ export const DEFAULT_CONFIG: LitNxConfig = {
   scope: '@org',
   packagesDir: 'packages',
   appsDir: 'apps',
+  viteTemplate: 'vite.template.ts',
   modulePrefixes: DEFAULT_MODULE_PREFIXES,
   component: {
     defaultDir: 'src',
     styleImportSuffix: '?inline',
+    idMode: 'on-collision',
+    idLength: 2,
   },
   skills: {
     baseUrl: 'https://devtoolscli.github.io/lit-nx-devlayer/skills',
     targetDir: '.agents/skills',
   },
+  hierarchyIds: {},
 };
 
 function readJsonSafe(filePath: string): Record<string, unknown> | null {
@@ -110,6 +115,7 @@ export function mergeConfig(partial: PartialLitNxConfig, fallbackScope = DEFAULT
     scope: partial.scope?.trim() || fallbackScope,
     packagesDir: partial.packagesDir?.trim() || DEFAULT_CONFIG.packagesDir,
     appsDir: partial.appsDir?.trim() || DEFAULT_CONFIG.appsDir,
+    viteTemplate: partial.viteTemplate?.trim() || DEFAULT_CONFIG.viteTemplate,
     modulePrefixes: prefixes.map((p) => ({
       key: p.key,
       prefix: p.prefix,
@@ -120,11 +126,27 @@ export function mergeConfig(partial: PartialLitNxConfig, fallbackScope = DEFAULT
       defaultDir: partial.component?.defaultDir?.trim() || DEFAULT_CONFIG.component.defaultDir,
       styleImportSuffix:
         partial.component?.styleImportSuffix ?? DEFAULT_CONFIG.component.styleImportSuffix,
+      idMode:
+        partial.component?.idMode === 'always' ||
+        partial.component?.idMode === 'on-collision' ||
+        partial.component?.idMode === 'off'
+          ? partial.component.idMode
+          : DEFAULT_CONFIG.component.idMode,
+      idLength:
+        typeof partial.component?.idLength === 'number' && partial.component.idLength >= 2
+          ? Math.floor(partial.component.idLength)
+          : DEFAULT_CONFIG.component.idLength,
     },
     skills: {
       baseUrl: partial.skills?.baseUrl?.trim() || DEFAULT_CONFIG.skills.baseUrl,
       targetDir: partial.skills?.targetDir?.trim() || DEFAULT_CONFIG.skills.targetDir,
     },
+    hierarchyIds:
+      partial.hierarchyIds &&
+      typeof partial.hierarchyIds === 'object' &&
+      !Array.isArray(partial.hierarchyIds)
+        ? { ...partial.hierarchyIds }
+        : {},
   };
 }
 
@@ -205,7 +227,22 @@ export function saveWorkspaceConfig(
     scope: merged.scope,
     packagesDir: merged.packagesDir,
     appsDir: merged.appsDir,
+    ...(merged.viteTemplate !== DEFAULT_CONFIG.viteTemplate
+      ? { viteTemplate: merged.viteTemplate }
+      : {}),
+    ...(merged.component.idMode !== DEFAULT_CONFIG.component.idMode ||
+    merged.component.idLength !== DEFAULT_CONFIG.component.idLength
+      ? {
+          component: {
+            idMode: merged.component.idMode,
+            idLength: merged.component.idLength,
+          },
+        }
+      : {}),
     skills: merged.skills,
+    ...(Object.keys(merged.hierarchyIds).length > 0
+      ? { hierarchyIds: merged.hierarchyIds }
+      : {}),
   };
   fs.writeFileSync(pkgPath, `${JSON.stringify(existingPkg, null, 2)}\n`, 'utf8');
   return { target, path: pkgPath, config: merged };
@@ -287,6 +324,7 @@ export function discoverWorkspacePackages(workspaceRoot: string, config: LitNxCo
       relativePath: p.relativePath,
       absPath: p.absPath,
       description: p.description,
+      mode: detectPackageModeQuick(workspaceRoot, p.absPath, p.name, p.folderName, config.scope),
       scripts: p.scripts,
       internalDeps: p.allDeps.filter((dep) => internalNames.has(dep) && dep !== p.name).sort(),
     }))

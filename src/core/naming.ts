@@ -152,3 +152,72 @@ export function parseComponentSpec(
     styleImportPath: `./${styleFile}${styleImportSuffix}`,
   };
 }
+
+function combineTagParts(prefixParts: string[], desiredTag: string): string {
+  const cleanTag = toKebabCase(desiredTag);
+  const cleanPrefixes = prefixParts
+    .map((p) => toKebabCase(p))
+    .filter(Boolean);
+
+  if (cleanPrefixes.length === 0) return cleanTag;
+
+  const joinedPrefix = cleanPrefixes.join('-');
+  if (cleanTag === joinedPrefix || cleanTag.startsWith(`${joinedPrefix}-`)) {
+    return cleanTag;
+  }
+
+  // Collapse duplicated leading segment (e.g., module `page-login` + tag `page-card` -> `page-login-card`)
+  const firstPrefixSeg = cleanPrefixes[0].split('-')[0];
+  const tagSegs = cleanTag.split('-');
+  if (
+    firstPrefixSeg &&
+    tagSegs.length >= 2 &&
+    tagSegs[0] === firstPrefixSeg &&
+    cleanPrefixes[0].includes('-')
+  ) {
+    return `${joinedPrefix}-${tagSegs.slice(1).join('-')}`;
+  }
+
+  return `${joinedPrefix}-${cleanTag}`;
+}
+
+/**
+ * Generates a unique custom-element tag based on workspace hierarchy
+ * (`<moduleFolder>-[<subfolders>-]<desiredTag>`) that does not collide with `existingTags`.
+ */
+export function suggestHierarchicalComponentTag(opts: {
+  desiredTag: string;
+  moduleFolder?: string | null;
+  subfoldersFromSrc?: string[];
+  existingTags: Set<string>;
+}): string {
+  const desired = toKebabCase(opts.desiredTag);
+  const mod = opts.moduleFolder ? toKebabCase(opts.moduleFolder) : '';
+  const subs = (opts.subfoldersFromSrc ?? [])
+    .map((s) => toKebabCase(s))
+    .filter((s) => Boolean(s) && s !== desired && s !== mod);
+
+  const candidates: string[] = [];
+
+  if (mod) {
+    candidates.push(combineTagParts([mod], desired));
+  }
+  if (mod && subs.length > 0) {
+    candidates.push(combineTagParts([mod, ...subs], desired));
+  } else if (subs.length > 0) {
+    candidates.push(combineTagParts(subs, desired));
+  }
+
+  for (const cand of candidates) {
+    if (VALID_TAG_REGEX.test(cand) && !opts.existingTags.has(cand)) {
+      return cand;
+    }
+  }
+
+  const base = candidates[0] || desired;
+  let counter = 2;
+  while (opts.existingTags.has(`${base}-${counter}`)) {
+    counter++;
+  }
+  return `${base}-${counter}`;
+}

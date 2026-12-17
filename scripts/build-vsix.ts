@@ -160,6 +160,7 @@ const contentTypesXml = `<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".md" ContentType="text/markdown"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
   <Default Extension=".txt" ContentType="text/plain"/>
+  <Default Extension=".svg" ContentType="image/svg+xml"/>
 </Types>
 `;
 
@@ -198,6 +199,7 @@ const entries: ZipEntry[] = [
   { name: 'extension/package.json', data: fs.readFileSync(path.join(extDir, 'package.json')) },
   { name: 'extension/README.md', data: fs.readFileSync(path.join(extDir, 'README.md')) },
   { name: 'extension/LICENSE', data: fs.readFileSync(path.join(extDir, 'LICENSE')) },
+  { name: 'extension/media/lit-nx-icon.svg', data: fs.readFileSync(path.join(extDir, 'media', 'lit-nx-icon.svg')) },
   { name: 'extension/dist/extension.js', data: fs.readFileSync(path.join(extDistDir, 'extension.js')) },
 ];
 
