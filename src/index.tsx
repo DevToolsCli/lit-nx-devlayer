@@ -2,9 +2,11 @@
 import { CommanderError } from 'commander';
 import { emitError } from './cli/output.ts';
 import { buildProgram } from './cli/program.ts';
+import { cleanupOldBinaryBackup } from './core/selfUpdate.ts';
 import { EXIT_USAGE } from './core/types.ts';
 
 async function main(): Promise<void> {
+  cleanupOldBinaryBackup();
   const program = buildProgram();
   program.exitOverride();
 

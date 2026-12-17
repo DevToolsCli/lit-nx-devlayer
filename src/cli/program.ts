@@ -13,6 +13,7 @@ import {
   type ProjectConfigStorage,
 } from '../core/scaffold.ts';
 import { migrateComponents } from '../core/migrateComponent.ts';
+import { checkForUpdates, performSelfUpdate } from '../core/selfUpdate.ts';
 import { installSkills, listInstalledSkills, loadSkillsCatalog } from '../core/skills.ts';
 import {
   convertPackageMode,
@@ -49,6 +50,7 @@ import {
   runPackageModeView,
   runProjectWizard,
   runSkillsView,
+  runUpdateView,
   runViteTemplateView,
   runVsCodeView,
   runWorkspaceInfoView,
@@ -111,7 +113,14 @@ export function buildProgram(): Command {
 
       const cmdName = actionCommand.name();
       const parentName = actionCommand.parent?.name();
-      if (cmdName === 'vscode' || parentName === 'vscode') return;
+      if (
+        cmdName === 'vscode' ||
+        parentName === 'vscode' ||
+        cmdName === 'update' ||
+        parentName === 'update'
+      ) {
+        return;
+      }
 
       const interactive = isInteractive({
         json: Boolean(globalOpts.json || actionCommand.opts<{ json?: boolean }>().json),
@@ -138,7 +147,7 @@ export function buildProgram(): Command {
 
       if (isInteractive({ json, tui })) {
         const autoMsg = (program as Command & { _autoVsCodeMessage?: string })._autoVsCodeMessage;
-        await runMainMenuLoop(cwd, autoMsg);
+        await runMainMenuLoop(cwd, getVersion(), autoMsg);
         return;
       }
 
@@ -1065,6 +1074,69 @@ export function buildProgram(): Command {
         const deps = p.internalDeps.length ? ` -> [${p.internalDeps.join(', ')}]` : '';
         console.log(`  - ${p.name} [${p.mode}] (${p.relativePath})${deps}`);
       }
+    });
+
+  // ── update ─────────────────────────────────────────────────────────────────
+  program
+    .command('update')
+    .aliases(['upgrade', 'self-update'])
+    .description('Comprueba o actualiza lit-nx (binario o npm/bun) y sincroniza la extensión VS Code')
+    .option('--check', 'Solo comprueba si hay una versión más nueva sin instalarla')
+    .option('--force', 'Reinstala aunque ya tengas la última versión')
+    .option('--method <method>', 'Método: auto | binary | npm | bun', 'auto')
+    .option('--json', 'Salida JSON')
+    .action(async (opts) => {
+      const json = resolveJson(program, opts);
+      const tui = resolveTui(program);
+      const currentVersion = getVersion();
+
+      if (!opts.check && !opts.force && opts.method === 'auto' && isInteractive({ json, tui })) {
+        const msg = await runUpdateView(currentVersion);
+        if (msg) console.log(msg);
+        return;
+      }
+
+      if (opts.check) {
+        const check = await checkForUpdates({ currentVersion, forceLive: true });
+        if (json) {
+          emitJson({ ok: true, check });
+          return;
+        }
+        if (!check.latestVersion) {
+          console.log(`⚠ No se pudo comprobar actualizaciones: ${check.warning || 'sin conexión'}`);
+          return;
+        }
+        if (check.updateAvailable) {
+          console.log(
+            `⬆ Nueva versión disponible: v${check.latestVersion} (actual v${check.currentVersion} · ${check.installMethod})`
+          );
+          console.log('  Ejecuta "lit-nx update" para actualizar.');
+        } else {
+          console.log(`✓ Ya estás al día con v${check.currentVersion} (${check.installMethod}).`);
+        }
+        return;
+      }
+
+      const method = String(opts.method || 'auto').toLowerCase();
+      if (!['auto', 'binary', 'npm', 'bun'].includes(method)) {
+        throw new CliError(
+          `Método inválido "${opts.method}". Usa auto, binary, npm o bun.`,
+          { code: 'INVALID_UPDATE_METHOD', exitCode: EXIT_USAGE }
+        );
+      }
+
+      const result = await performSelfUpdate({
+        currentVersion,
+        methodOverride: method as 'auto' | 'binary' | 'npm' | 'bun',
+        force: Boolean(opts.force),
+      });
+
+      if (json) {
+        emitJson({ ok: true, update: result });
+        return;
+      }
+
+      console.log(`✓ ${result.message}`);
     });
 
   return program;

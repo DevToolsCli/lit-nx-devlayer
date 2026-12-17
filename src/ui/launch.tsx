@@ -11,6 +11,7 @@ import { ModuleWizard } from './views/ModuleWizard.tsx';
 import { PackageModeView } from './views/PackageModeView.tsx';
 import { ProjectWizard } from './views/ProjectWizard.tsx';
 import { SkillsView } from './views/SkillsView.tsx';
+import { UpdateView } from './views/UpdateView.tsx';
 import { ViteTemplateView } from './views/ViteTemplateView.tsx';
 import { VsCodeView } from './views/VsCodeView.tsx';
 import { WorkspaceInfoView } from './views/WorkspaceInfoView.tsx';
@@ -147,13 +148,28 @@ export async function runWorkspaceInfoView(ctx: WorkspaceContext): Promise<void>
   await runInk<void>((done) => <WorkspaceInfoView ctx={ctx} onDone={() => done(undefined)} />);
 }
 
-export async function runMainMenuLoop(cwd: string, initialStatus?: string): Promise<void> {
+export async function runUpdateView(currentVersion: string): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => (
+    <UpdateView currentVersion={currentVersion} onDone={done} />
+  ));
+}
+
+export async function runMainMenuLoop(
+  cwd: string,
+  currentVersion: string,
+  initialStatus?: string
+): Promise<void> {
   let statusMessage: string | undefined = initialStatus;
 
   for (;;) {
     const ctx = resolveWorkspaceContext(cwd);
     const action = await runInk<MainMenuAction>((done) => (
-      <MainMenu ctx={ctx} statusMessage={statusMessage} onSelect={done} />
+      <MainMenu
+        ctx={ctx}
+        currentVersion={currentVersion}
+        statusMessage={statusMessage}
+        onSelect={done}
+      />
     ));
 
     if (!action || action === 'exit') {
@@ -180,6 +196,8 @@ export async function runMainMenuLoop(cwd: string, initialStatus?: string): Prom
       statusMessage = await runVsCodeView();
     } else if (action === 'config') {
       statusMessage = await runConfigView(ctx);
+    } else if (action === 'update') {
+      statusMessage = await runUpdateView(currentVersion);
     } else if (action === 'info') {
       await runWorkspaceInfoView(ctx);
       statusMessage = undefined;

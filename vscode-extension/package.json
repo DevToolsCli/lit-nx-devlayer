@@ -2,7 +2,7 @@
   "name": "lit-nx-devlayer",
   "displayName": "Lit Nx DevLayer",
   "description": "Smart @scope/@lit Lit component autocomplete, sidebar exposure manager, tsconfig/mode diagnostics, visual workspace dependency graph, and component triplet generator backed by lit-nx CLI.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "devtoolscli",
   "license": "MIT",
   "repository": {

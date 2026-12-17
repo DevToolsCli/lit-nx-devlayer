@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Box, useApp, useInput } from 'ink';
+import { checkForUpdates } from '../../core/selfUpdate.ts';
 import { diagnoseWorkspace } from '../../core/tsconfigDoctor.ts';
 import { inspectViteTemplateSync } from '../../core/viteTemplate.ts';
 import type { WorkspaceContext } from '../../core/types.ts';
@@ -17,14 +18,33 @@ export type MainMenuAction =
   | 'vscode'
   | 'config'
   | 'info'
+  | 'update'
   | 'exit';
 
 export const MainMenu: React.FC<{
   ctx: WorkspaceContext;
+  currentVersion: string;
   statusMessage?: string;
   onSelect: (action: MainMenuAction) => void;
-}> = ({ ctx, statusMessage, onSelect }) => {
+}> = ({ ctx, currentVersion, statusMessage, onSelect }) => {
   const { exit } = useApp();
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    checkForUpdates({ currentVersion })
+      .then((res) => {
+        if (active && res.updateAvailable && res.latestVersion) {
+          setAvailableVersion(res.latestVersion);
+        }
+      })
+      .catch(() => {
+        // silent offline failure
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentVersion]);
 
   const doctorSummary = useMemo(() => {
     if (!ctx.inWorkspace) return null;
@@ -128,10 +148,29 @@ export const MainMenu: React.FC<{
         : 'Sin workspace Nx en este directorio',
     },
     {
+      value: 'update',
+      label: 'Actualizar lit-nx',
+      hint: availableVersion
+        ? `Nueva versión v${availableVersion} disponible (actual v${currentVersion})`
+        : `Comprobar actualizaciones (actual v${currentVersion})`,
+      badge: availableVersion ? `v${availableVersion}` : undefined,
+    },
+    {
       value: 'exit',
       label: 'Salir',
     },
   ];
+
+  const effectiveStatus =
+    statusMessage ??
+    (availableVersion
+      ? `⬆ Nueva versión v${availableVersion} disponible (actual v${currentVersion}) · elige "Actualizar lit-nx"`
+      : undefined);
+  const statusColor = statusMessage?.startsWith('✖')
+    ? 'red'
+    : !statusMessage && availableVersion
+      ? 'yellow'
+      : 'green';
 
   const contextMeta = ctx.inWorkspace
     ? `${ctx.workspaceName} (${ctx.config.scope})`
@@ -155,8 +194,8 @@ export const MainMenu: React.FC<{
       />
 
       <FooterBar
-        status={statusMessage}
-        statusColor={statusMessage?.startsWith('✖') ? 'red' : 'green'}
+        status={effectiveStatus}
+        statusColor={statusColor}
         hint="↑/↓ mover · Enter seleccionar · 1-9 atajo · q/Esc salir"
       />
     </Box>

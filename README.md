@@ -116,6 +116,10 @@ lit-nx skills install ui-design-basics lit-component-triplet lit-nx-workspace
 
 # Inspeccionar workspace detectado, paquetes y dependencias internas
 lit-nx info --json
+
+# Comprobar o actualizar lit-nx (binario o npm/bun) + extensión de VS Code
+lit-nx update --check
+lit-nx update
 ```
 
 ### 3. Qué genera cada comando
