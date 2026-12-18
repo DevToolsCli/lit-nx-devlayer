@@ -112,7 +112,7 @@ export class PageHome extends lit.LitElement {
     const tplMarker = '\t\t\t\t@flotip';
     const tplPos = sampleDoc.indexOf(tplMarker) + tplMarker.length;
     const tplCtx = detectLitCodeContext(sampleDoc, tplPos, '\t\t\t\t');
-    expect(tplCtx).toEqual({ kind: 'lit-template', inHtmlTagAttributes: false });
+    expect(tplCtx).toMatchObject({ kind: 'lit-template', inHtmlTagAttributes: false });
 
     const tplPlan = buildComponentInsertionPlan(sampleComp, tplCtx, sampleDoc);
     expect(tplPlan.snippet).toBe('<ui-login-card$1>$0</ui-login-card>');
@@ -121,7 +121,11 @@ export class PageHome extends lit.LitElement {
     // 5. Inside `<button @click=` attribute position -> must NOT trigger on `@click`
     const attrPos = sampleDoc.indexOf('@click') + '@click'.length;
     const attrCtx = detectLitCodeContext(sampleDoc, attrPos, '\t\t\t\t<button ');
-    expect(attrCtx).toEqual({ kind: 'lit-template', inHtmlTagAttributes: true });
+    expect(attrCtx).toMatchObject({
+      kind: 'lit-template',
+      inHtmlTagAttributes: true,
+      openHtmlTagName: 'button',
+    });
     expect(detectComponentTrigger('\t\t\t\t<button @click', '@flotip', attrCtx)).toBeNull();
 
     // 6. Inside nested arrow function `${() => { @lit }}` inside lit.html``

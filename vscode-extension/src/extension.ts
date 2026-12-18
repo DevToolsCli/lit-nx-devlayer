@@ -14,7 +14,10 @@ import {
 import {
   LINK_COMPONENT_COMMAND,
   LINK_DEPENDENCY_COMMAND,
+  LitAttributeCompletionProvider,
   LitComponentCompletionProvider,
+  LitComponentHoverProvider,
+  LocalLitComponentCompletionProvider,
   MissingWorkspaceDepCodeActionProvider,
   WorkspaceImportCompletionProvider,
   type WorkspaceIndexAccessor,
@@ -264,6 +267,24 @@ export function activate(context: vscode.ExtensionContext): void {
       ':',
       '/',
       '-'
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      SUPPORTED_LANGUAGES,
+      new LocalLitComponentCompletionProvider(workspaceCache),
+      '<',
+      '-'
+    ),
+    vscode.languages.registerCompletionItemProvider(
+      SUPPORTED_LANGUAGES,
+      new LitAttributeCompletionProvider(workspaceCache),
+      ' ',
+      '.',
+      '?',
+      '@'
+    ),
+    vscode.languages.registerHoverProvider(
+      SUPPORTED_LANGUAGES,
+      new LitComponentHoverProvider(workspaceCache)
     )
   );
 

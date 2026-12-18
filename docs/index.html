@@ -21,7 +21,7 @@
       <a class="brand" href="#">
         <img src="./favicon.svg" alt="" width="26" height="26" />
         <span>lit-nx</span>
-        <span class="brand-tag" id="release-badge">v0.4.0</span>
+        <span class="brand-tag" id="release-badge">v0.4.1</span>
       </a>
 
       <nav class="nav" aria-label="Navegación principal">
@@ -301,12 +301,14 @@
 
         <div class="cards-3">
           <article class="card">
-            <span class="card-mono">Autocomplete @scope / @lit</span>
-            <h3>Inserción contextual y auto-enlace discreto</h3>
+            <span class="card-mono">Autocomplete local + @scope / @lit</span>
+            <h3>Inserción contextual y guía de parámetros Lit</h3>
             <p>
-              Escribe <code>@org</code> (tu scope) o <code>@lit</code> para listar componentes expuestos de otros
-              paquetes: inserta <code>&lt;tag&gt;</code> dentro de <code>lit.html</code>, propiedad en clase o
-              <code>document.createElement</code> en métodos, agrega el <code>import</code> y enlaza en la raíz Nx solo si hace falta.
+              Dentro de <code>lit.html</code>, escribe el nombre o <code>&lt;</code> para autocompletar componentes
+              <strong>locales del mismo módulo</strong> con <code>import</code> relativo automático; usa
+              <code>@org</code> / <code>@lit</code> para otros paquetes. Pulsa <strong>Espacio</strong> dentro del tag
+              (o pasa el cursor) para autocompletar parámetros con sintaxis exacta de Lit
+              (<code>attr="..."</code>, <code>?bool=${...}</code>, <code>.prop=${...}</code>, <code>@evento=${...}</code>).
             </p>
           </article>
           <article class="card">

@@ -171,12 +171,12 @@ $ lit-nx skills install ui-design-basics lit-component-triplet
       output: `$ lit-nx vscode status
 Editor: code (disponible)
 Extensión: devtoolscli.lit-nx-devlayer
-Versión en lit-nx: v0.4.0
-Estado: instalada v0.4.0 (al día)
+Versión en lit-nx: v0.4.1
+Estado: instalada v0.4.1 (al día)
 
 # Si deseas descargar el .vsix directo desde GitHub Pages:
 $ lit-nx vscode install --remote
-✓ Extensión devtoolscli.lit-nx-devlayer@0.4.0 instalada/actualizada en code (remote).`,
+✓ Extensión devtoolscli.lit-nx-devlayer@0.4.1 instalada/actualizada en code (remote).`,
     },
     info: {
       title: 'lit-nx info · Inspección JSON para scripts y agentes',

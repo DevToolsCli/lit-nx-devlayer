@@ -18,9 +18,20 @@ export interface WorkspaceConfigIssue {
   suggestedTag?: string;
 }
 
+export type LitPropBindingKind = 'attribute' | 'boolean' | 'property';
+
 export interface LitComponentPropInfo {
   name: string;
+  attributeName?: string;
   type: string;
+  defaultValue?: string;
+  bindingKind?: LitPropBindingKind;
+  description?: string;
+}
+
+export interface LitComponentEventInfo {
+  name: string;
+  detailType?: string;
 }
 
 export interface LitComponentInfo {
@@ -34,6 +45,7 @@ export interface LitComponentInfo {
   exportedClass: boolean;
   exportedFromEntry: boolean;
   properties: LitComponentPropInfo[];
+  events?: LitComponentEventInfo[];
 }
 
 export interface WorkspacePackageInfo {
@@ -774,18 +786,133 @@ function collectTsFiles(dir: string, out: string[] = [], depth = 0): string[] {
   return out;
 }
 
-function extractLitProperties(source: string): LitComponentPropInfo[] {
+function inferTypeFromDefaultValue(defaultValue?: string): string | null {
+  if (!defaultValue) return null;
+  const trimmed = defaultValue.trim();
+  if (!trimmed) return null;
+  if (/^["'`]/.test(trimmed)) return 'string';
+  if (trimmed === 'true' || trimmed === 'false') return 'boolean';
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return 'number';
+  if (trimmed.startsWith('[')) return 'unknown[]';
+  if (trimmed.startsWith('{')) return 'object';
+  return null;
+}
+
+function classifyPropBinding(
+  typeStr: string,
+  decoratorType: string | null,
+  attributeDisabled: boolean
+): LitPropBindingKind {
+  if (attributeDisabled) return 'property';
+
+  const normalized = (typeStr || '').trim();
+  const lower = normalized.toLowerCase();
+  const decLower = (decoratorType || '').toLowerCase();
+
+  if (lower === 'boolean' || decLower === 'boolean' || /\bboolean\b/.test(lower)) {
+    return 'boolean';
+  }
+  if (
+    lower === 'string' ||
+    decLower === 'string' ||
+    // String literal union like `"sm" | "md" | "lg"`
+    /^(?:["'][^"']*["']\s*\|\s*)*["'][^"']*["']$/.test(normalized)
+  ) {
+    return 'attribute';
+  }
+  if (
+    lower === 'number' ||
+    decLower === 'number' ||
+    decLower === 'array' ||
+    decLower === 'object' ||
+    /\[\]$/.test(normalized) ||
+    /^(?:Array|Record|Map|Set|ReadonlyArray|Partial|Required|Pick|Omit)</.test(normalized) ||
+    lower === 'object' ||
+    // Custom PascalCase interface / type (excluding String/Boolean/Number already checked)
+    /^[A-Z][A-Za-z0-9_]*(?:\s*\|\s*(?:null|undefined))*$/.test(normalized)
+  ) {
+    return 'property';
+  }
+  return 'attribute';
+}
+
+function extractLeadingComment(source: string, matchIndex: number): string | undefined {
+  const before = source.slice(Math.max(0, matchIndex - 400), matchIndex).trimEnd();
+  // JSDoc block comment `/** ... */`
+  const jsdocMatch = /\/\*\*([\s\S]*?)\*\/$/.exec(before);
+  if (jsdocMatch) {
+    const cleaned = jsdocMatch[1]
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\s*\*\s?/, '').trim())
+      .filter((line) => line && !line.startsWith('@'))
+      .join(' ')
+      .trim();
+    return cleaned || undefined;
+  }
+  // Single line comment `// ...` immediately preceding
+  const lineMatch = /(?:^|\n)[ \t]*\/\/[ \t]*(.+)$/.exec(before);
+  if (lineMatch) {
+    return lineMatch[1].trim() || undefined;
+  }
+  return undefined;
+}
+
+export function extractLitProperties(source: string): LitComponentPropInfo[] {
   const props: LitComponentPropInfo[] = [];
-  const propRegex = /@property\s*\([^)]*\)\s*(?:public\s+|readonly\s+)?([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?::\s*([^=;\n]+))?/g;
+  const propRegex =
+    /@property\s*\(([^)]*)\)\s*(?:(?:public|private|protected|readonly|declare|override)\s+)*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*[?!]?\s*(?::\s*([^=;\n]+))?(?:\s*=\s*([^;\n]+))?/g;
   let match: RegExpExecArray | null;
   while ((match = propRegex.exec(source)) !== null) {
-    const name = match[1];
-    const type = (match[2] ?? 'unknown').trim().replace(/\s+/g, ' ');
-    if (name && !props.some((p) => p.name === name)) {
-      props.push({ name, type });
-    }
+    const rawOpts = match[1] ?? '';
+    const name = match[2];
+    const tsTypeRaw = match[3]?.trim().replace(/\s+/g, ' ');
+    const defaultValue = match[4]?.trim().replace(/\s+/g, ' ');
+    if (!name || props.some((p) => p.name === name)) continue;
+
+    const decTypeMatch = /\btype\s*:\s*([A-Za-z_$][A-Za-z0-9_$]*)/.exec(rawOpts);
+    const decoratorType = decTypeMatch ? decTypeMatch[1] : null;
+
+    const attrFalse = /\battribute\s*:\s*false\b/.test(rawOpts);
+    const attrStringMatch = /\battribute\s*:\s*["']([^"']+)["']/.exec(rawOpts);
+    const attributeName = attrFalse
+      ? undefined
+      : attrStringMatch
+        ? attrStringMatch[1]
+        : name.toLowerCase();
+
+    const inferredType =
+      tsTypeRaw ||
+      (decoratorType ? decoratorType.toLowerCase() : null) ||
+      inferTypeFromDefaultValue(defaultValue) ||
+      'unknown';
+
+    const bindingKind = classifyPropBinding(inferredType, decoratorType, attrFalse);
+    const description = extractLeadingComment(source, match.index);
+
+    props.push({
+      name,
+      attributeName,
+      type: inferredType,
+      defaultValue,
+      bindingKind,
+      description,
+    });
   }
   return props;
+}
+
+export function extractLitEvents(source: string): LitComponentEventInfo[] {
+  const events: LitComponentEventInfo[] = [];
+  const eventRegex = /new\s+CustomEvent(?:\s*<([^>]+)>)?\s*\(\s*["']([a-zA-Z][a-zA-Z0-9:._-]*)["']/g;
+  let match: RegExpExecArray | null;
+  while ((match = eventRegex.exec(source)) !== null) {
+    const detailType = match[1]?.trim().replace(/\s+/g, ' ');
+    const name = match[2];
+    if (name && !events.some((e) => e.name === name)) {
+      events.push({ name, detailType });
+    }
+  }
+  return events;
 }
 
 function isExportedFromEntry(srcDir: string, relFromSrcNoExt: string): boolean {
@@ -842,6 +969,7 @@ export function discoverPackageLitComponents(
       .replace(/\.(?:ts|tsx|js|jsx)$/, '');
     const exportedFromEntry = isExportedFromEntry(srcDir, relFromSrc);
     const properties = extractLitProperties(content);
+    const events = extractLitEvents(content);
 
     decoratorRegex.lastIndex = 0;
     let match: RegExpExecArray | null;
@@ -862,6 +990,7 @@ export function discoverPackageLitComponents(
         exportedClass,
         exportedFromEntry,
         properties,
+        events,
       });
     }
 
@@ -883,6 +1012,7 @@ export function discoverPackageLitComponents(
         exportedClass,
         exportedFromEntry,
         properties,
+        events,
       });
     }
   }
