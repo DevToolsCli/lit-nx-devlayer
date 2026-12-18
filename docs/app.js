@@ -101,30 +101,32 @@ frontend-web/
 └── packages/.gitkeep`,
     },
     module: {
-      title: 'lit-nx module / mode · Interno o librería externa compilable',
-      cmd: 'lit-nx module ui-kit --type component --mode external',
+      title: 'lit-nx module / rename-module / mode · Gestión de módulos',
+      cmd: 'lit-nx rename-module page-login auth --type page --dry-run',
       output: `$ lit-nx module login --type page --mode internal
 ✓ Módulo @org/page-login [internal] creado en packages/page-login
   Componente inicial: <page-login> (12 archivos · vite.config.ts desde vite.template.ts)
 
-$ lit-nx module ui-kit --type component --mode external
-✓ Módulo @org/component-ui-kit [external] creado en packages/component-ui-kit
-  Vite Library Mode (dist/index.js) + tsconfig.lib.json (dist/*.d.ts) + @org/source
+# Renombrar módulo (carpeta, package.json, imports, dependencias, hierarchyIds y componente principal):
+$ lit-nx rename-module page-login auth --type page
+✓ Módulo renombrado: @org/page-login → @org/page-auth
+  Carpeta: packages/page-login → packages/page-auth (5 archivo(s), 11 cambio(s))
+  Componente principal: <page-login> → <page-auth>
 
-# Cambiar de opinión más adelante sin perder tus plugins de Vite:
-$ lit-nx mode page-login --to external`,
+# Cambiar entre módulo interno y librería externa compilable sin perder plugins de Vite:
+$ lit-nx mode page-auth --to external`,
     },
     component: {
-      title: 'lit-nx component / migrate · Terna Lit + IDs jerárquicos cortos',
-      cmd: 'lit-nx migrate motor-modal --dry-run',
-      output: `$ lit-nx component ui-card --dir packages/page-login/src --with-id
-✓ Componente <ui-card-k4> creado en packages/page-login/src
-  • [created] packages/page-login/src/ui-card-k4.ts
-  • [created] packages/page-login/src/ui.card-k4.ts
-  • [created] packages/page-login/src/ui-card-k4.css
+      title: 'lit-nx component / migrate · Terna en carpeta + IDs jerárquicos',
+      cmd: 'lit-nx component target-card --dir packages/page-login/src/target-card --with-id --rename-dir',
+      output: `$ lit-nx component target-card --dir packages/page-login/src/target-card --with-id --rename-dir
+✓ Componente <target-card-k4> creado en packages/page-login/src/target-card-k4
+  • [created] packages/page-login/src/target-card-k4/target-card-k4.ts
+  • [created] packages/page-login/src/target-card-k4/target.card-k4.ts
+  • [created] packages/page-login/src/target-card-k4/target-card-k4.css
 
 # Migrar un componente existente actualizando referencias en todo el proyecto:
-$ lit-nx migrate motor-modal --dry-run
+$ lit-nx migrate motor-modal --rename-files --dry-run
 [DRY-RUN] Vista previa: 1 componente(s) · 4 referencia(s) en 2 archivo(s)
   • <motor-modal> → <motor-modal-m7> (@org/registro-vehiculos)`,
     },
@@ -169,12 +171,12 @@ $ lit-nx skills install ui-design-basics lit-component-triplet
       output: `$ lit-nx vscode status
 Editor: code (disponible)
 Extensión: devtoolscli.lit-nx-devlayer
-Versión en lit-nx: v0.3.0
-Estado: instalada v0.3.0 (al día)
+Versión en lit-nx: v0.4.0
+Estado: instalada v0.4.0 (al día)
 
 # Si deseas descargar el .vsix directo desde GitHub Pages:
 $ lit-nx vscode install --remote
-✓ Extensión devtoolscli.lit-nx-devlayer@0.3.0 instalada/actualizada en code (remote).`,
+✓ Extensión devtoolscli.lit-nx-devlayer@0.4.0 instalada/actualizada en code (remote).`,
     },
     info: {
       title: 'lit-nx info · Inspección JSON para scripts y agentes',

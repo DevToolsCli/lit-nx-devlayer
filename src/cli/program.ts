@@ -13,6 +13,7 @@ import {
   type ProjectConfigStorage,
 } from '../core/scaffold.ts';
 import { migrateComponents } from '../core/migrateComponent.ts';
+import { renameModule } from '../core/renameModule.ts';
 import { checkForUpdates, performSelfUpdate } from '../core/selfUpdate.ts';
 import { installSkills, listInstalledSkills, loadSkillsCatalog } from '../core/skills.ts';
 import {
@@ -49,6 +50,7 @@ import {
   runModuleWizard,
   runPackageModeView,
   runProjectWizard,
+  runRenameModuleView,
   runSkillsView,
   runUpdateView,
   runViteTemplateView,
@@ -347,6 +349,72 @@ export function buildProgram(): Command {
       }
     });
 
+  // ── rename-module ──────────────────────────────────────────────────────────
+  program
+    .command('rename-module')
+    .aliases(['rename', 'mv-module'])
+    .description(
+      'Renombra un módulo (carpeta, package.json, imports, dependencias, hierarchyIds y componente principal)'
+    )
+    .argument('[package]', 'Módulo actual (nombre de paquete, carpeta o ruta relativa)')
+    .argument('[newName]', 'Nuevo nombre del módulo (ej. auth o page-auth)')
+    .option('-t, --type <type>', 'Tipo/prefijo destino: page | module | api | component | custom')
+    .option('-p, --prefix <prefix>', 'Prefijo explícito (sobrescribe --type)')
+    .option('--no-rename-component', 'No renombrar el componente principal del módulo')
+    .option('--dry-run', 'Muestra la vista previa sin modificar el disco')
+    .option('--json', 'Salida JSON')
+    .action(async (pkgSelector: string | undefined, newName: string | undefined, opts) => {
+      const cwd = resolveCwd(program);
+      const json = resolveJson(program, opts);
+      const tui = resolveTui(program);
+      const ctx = resolveWorkspaceContext(cwd);
+
+      if (!pkgSelector || !newName) {
+        if (isInteractive({ json, tui })) {
+          const initialPkg = pkgSelector ? resolveWorkspacePackage(ctx, pkgSelector) : null;
+          const msg = await runRenameModuleView(ctx, initialPkg);
+          if (msg) console.log(msg);
+          return;
+        }
+        throw new CliError(
+          'Debes indicar el módulo actual y el nuevo nombre: lit-nx rename-module <paquete> <nuevo-nombre>',
+          { code: 'MISSING_RENAME_ARGS', exitCode: EXIT_USAGE }
+        );
+      }
+
+      const result = renameModule({
+        ctx,
+        packageSelector: pkgSelector,
+        newName,
+        type: opts.type,
+        prefix: opts.prefix,
+        renameMainComponent: opts.renameComponent !== false,
+        dryRun: Boolean(opts.dryRun),
+      });
+
+      if (json) {
+        emitJson({ ok: true, rename: result });
+        return;
+      }
+
+      const label = result.dryRun ? '[DRY-RUN] Vista previa' : '✓ Módulo renombrado';
+      console.log(`${label}: ${result.oldPackageName} → ${result.newPackageName}`);
+      console.log(
+        `  Carpeta: ${result.oldRelativePath} → ${result.newRelativePath} (${result.totalFilesUpdated} archivo(s), ${result.totalReplacements} cambio(s))`
+      );
+      if (result.mainComponentRenamed) {
+        console.log(
+          `  Componente principal: <${result.mainComponentRenamed.oldTag}> → <${result.mainComponentRenamed.newTag}>`
+        );
+      }
+      if (result.dependentsAffected.length > 0) {
+        console.log(`  Dependientes actualizados: ${result.dependentsAffected.join(', ')}`);
+      }
+      if (result.hierarchyIdsUpdated.length > 0) {
+        console.log(`  hierarchyIds migrados: ${result.hierarchyIdsUpdated.length}`);
+      }
+    });
+
   // ── mode ───────────────────────────────────────────────────────────────────
   program
     .command('mode')
@@ -624,6 +692,10 @@ export function buildProgram(): Command {
       '--auto-rename',
       'Si el tag ya existe en otro paquete, usa automáticamente el ID jerárquico corto'
     )
+    .option(
+      '--rename-dir',
+      'Si la carpeta destino coincide con el nombre base del componente y se aplicó un ID, renombra también la carpeta'
+    )
     .option('--force', 'Sobrescribir archivos existentes')
     .option('--json', 'Salida JSON')
     .action(async (name: string | undefined, opts) => {
@@ -662,6 +734,7 @@ export function buildProgram(): Command {
         exportFromIndex: exportOpt,
         withId: withIdOpt,
         autoRename: Boolean(opts.autoRename),
+        renameDir: Boolean(opts.renameDir),
         force: Boolean(opts.force),
       });
 

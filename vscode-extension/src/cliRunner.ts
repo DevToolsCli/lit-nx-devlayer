@@ -17,6 +17,8 @@ export interface CliComponentResult {
     files: Array<{ relativePath: string; absPath: string; action: string }>;
     exportedInIndex: string | null;
     renamedFrom?: string;
+    renamedDirFrom?: string;
+    hierarchyId?: string;
   };
 }
 
@@ -110,6 +112,34 @@ export interface CliMigrateResult {
     }>;
     totalComponents: number;
     totalFilesAffected: number;
+    totalReplacements: number;
+  };
+}
+
+export interface CliRenameModuleResult {
+  ok: true;
+  rename: {
+    dryRun: boolean;
+    oldPackageName: string;
+    newPackageName: string;
+    oldFolderName: string;
+    newFolderName: string;
+    oldRelativePath: string;
+    newRelativePath: string;
+    oldModuleDir: string;
+    newModuleDir: string;
+    mainComponentRenamed: {
+      oldTag: string;
+      newTag: string;
+      oldClassName: string;
+      newClassName: string;
+      filesRenamed: Array<{ from: string; to: string }>;
+    } | null;
+    hierarchyIdsUpdated: Array<{ from: string; to: string; id: string }>;
+    packageJsonUpdates: Array<{ relativePath: string; changes: string[] }>;
+    sourceFilesUpdated: Array<{ relativePath: string; occurrences: number }>;
+    dependentsAffected: string[];
+    totalFilesUpdated: number;
     totalReplacements: number;
   };
 }
@@ -221,6 +251,8 @@ export async function runLitNxComponentCli(opts: {
   tag: string;
   exportFromIndex: boolean;
   autoRename?: boolean;
+  withId?: boolean;
+  renameDir?: boolean;
 }): Promise<CliComponentResult> {
   return executeLitNxJson<CliComponentResult>({
     configuredCliPath: opts.configuredCliPath,
@@ -232,7 +264,9 @@ export async function runLitNxComponentCli(opts: {
       '--dir',
       opts.targetDir,
       ...(opts.exportFromIndex ? [] : ['--no-export']),
+      ...(opts.withId === true ? ['--with-id'] : opts.withId === false ? ['--no-id'] : []),
       ...(opts.autoRename ? ['--auto-rename'] : []),
+      ...(opts.renameDir ? ['--rename-dir'] : []),
       '--json',
     ],
   });
@@ -349,6 +383,29 @@ export async function runLitNxMigrateCli(opts: {
   args.push('--json');
 
   return executeLitNxJson<CliMigrateResult>({
+    configuredCliPath: opts.configuredCliPath,
+    workspaceRoot: opts.workspaceRoot,
+    fallbackCwd: opts.workspaceRoot,
+    args,
+  });
+}
+
+export async function runLitNxRenameModuleCli(opts: {
+  configuredCliPath: string;
+  workspaceRoot: string;
+  packageSelector: string;
+  newName: string;
+  type?: string;
+  renameMainComponent?: boolean;
+  dryRun?: boolean;
+}): Promise<CliRenameModuleResult> {
+  const args = ['rename-module', opts.packageSelector, opts.newName];
+  if (opts.type?.trim()) args.push('--type', opts.type.trim());
+  if (opts.renameMainComponent === false) args.push('--no-rename-component');
+  if (opts.dryRun) args.push('--dry-run');
+  args.push('--json');
+
+  return executeLitNxJson<CliRenameModuleResult>({
     configuredCliPath: opts.configuredCliPath,
     workspaceRoot: opts.workspaceRoot,
     fallbackCwd: opts.workspaceRoot,

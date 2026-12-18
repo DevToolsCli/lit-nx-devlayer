@@ -7,6 +7,7 @@ import {
   runLitNxMigrateCli,
   runLitNxModeCli,
   runLitNxModuleCli,
+  runLitNxRenameModuleCli,
   runLitNxViteTemplateInitCli,
   runLitNxViteTemplateSyncCli,
 } from './cliRunner.ts';
@@ -37,6 +38,7 @@ import {
   CatalogPackageTreeItem,
   ModuleComponentTreeItem,
   ModuleComponentsTreeProvider,
+  ModuleHeaderTreeItem,
   WorkspaceCatalogTreeProvider,
 } from './sidebarViews.ts';
 import {
@@ -441,8 +443,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const scaffoldComponentDirect = async (
     targetDir: string,
     tag: string,
-    autoRename = false
-  ): Promise<string | null> => {
+    optionsOrAutoRename:
+      | boolean
+      | { autoRename?: boolean; withId?: boolean; renameDir?: boolean } = false
+  ): Promise<{ tag: string; targetDir: string; renamedDirFrom?: string } | null> => {
+    const opts =
+      typeof optionsOrAutoRename === 'boolean'
+        ? { autoRename: optionsOrAutoRename }
+        : optionsOrAutoRename;
     const cfg = vscode.workspace.getConfiguration('litNx');
     const configuredCliPath = cfg.get<string>('cliPath', '');
     const exportSetting = cfg.get<boolean>('exportComponentInIndex', true);
@@ -452,7 +460,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // Page modules (`page-*`) should only expose their entry component, not internal sub-components
     const exportFromIndex =
       exportSetting && !Boolean(containingPkg?.folderName.startsWith('page-'));
-    let createdTag: string | null = null;
+    let created: { tag: string; targetDir: string; renamedDirFrom?: string } | null = null;
 
     await vscode.window.withProgress(
       {
@@ -467,9 +475,15 @@ export function activate(context: vscode.ExtensionContext): void {
             targetDir,
             tag,
             exportFromIndex,
-            autoRename,
+            autoRename: opts.autoRename,
+            withId: opts.withId,
+            renameDir: opts.renameDir,
           });
-          createdTag = res.component.spec.tag;
+          created = {
+            tag: res.component.spec.tag,
+            targetDir: res.component.targetDir,
+            renamedDirFrom: res.component.renamedDirFrom,
+          };
 
           const viewAbs = path.join(res.component.targetDir, res.component.spec.viewFile);
           if (fs.existsSync(viewAbs)) {
@@ -477,10 +491,15 @@ export function activate(context: vscode.ExtensionContext): void {
             await vscode.window.showTextDocument(doc);
           }
 
+          const dirLabel = res.component.renamedDirFrom
+            ? ` en ${path.basename(res.component.targetDir)}/`
+            : '';
           vscode.window.setStatusBarMessage(
             res.component.renamedFrom
-              ? `$(check) lit-nx: <${res.component.renamedFrom}> → <${res.component.spec.tag}> creado por ID jerárquico`
-              : `$(check) lit-nx: <${res.component.spec.tag}> creado (${res.component.files.length} archivos)`,
+              ? `$(check) lit-nx: <${res.component.renamedFrom}> → <${res.component.spec.tag}> creado${dirLabel} por ID jerárquico`
+              : res.component.hierarchyId
+                ? `$(check) lit-nx: <${res.component.spec.tag}> creado${dirLabel} (ID: ${res.component.hierarchyId})`
+                : `$(check) lit-nx: <${res.component.spec.tag}> creado (${res.component.files.length} archivos)`,
             5000
           );
         } catch (err) {
@@ -491,7 +510,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     );
 
-    return createdTag;
+    return created;
   };
 
   const createComponentInDir = async (targetDir: string, initialValue = '') => {
@@ -729,6 +748,205 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!pickedMode) return;
 
     await applyPackageModeConversion(idx.workspaceRoot, targetPkg.name, pickedMode.value);
+  };
+
+  const runRenameModuleFlow = async (idx: WorkspaceIndex, preselectedPkgName?: string) => {
+    let targetPkg = preselectedPkgName
+      ? idx.packages.find(
+          (p) =>
+            p.name === preselectedPkgName ||
+            p.folderName === preselectedPkgName ||
+            p.relativePath === preselectedPkgName
+        )
+      : undefined;
+
+    if (!targetPkg) {
+      if (idx.packages.length === 0) {
+        void vscode.window.showWarningMessage('lit-nx: No hay módulos en este workspace.');
+        return;
+      }
+      const pickedPkg = await vscode.window.showQuickPick(
+        idx.packages.map((p) => ({
+          label: p.name,
+          description: `[${p.mode}] ${p.relativePath}`,
+          detail: p.description || undefined,
+          pkg: p,
+        })),
+        {
+          title: 'lit-nx: Renombrar módulo (1/3)',
+          placeHolder: 'Selecciona el módulo que deseas renombrar',
+        }
+      );
+      if (!pickedPkg) return;
+      targetPkg = pickedPkg.pkg;
+    }
+
+    // Detect current prefix so we can prefill base name cleanly
+    const currentTypeEntry =
+      MODULE_TYPE_PICKS.find(
+        (t) => t.value !== 'custom' && targetPkg!.folderName.startsWith(`${t.value}-`)
+      ) ?? MODULE_TYPE_PICKS[MODULE_TYPE_PICKS.length - 1];
+    const currentBaseName =
+      currentTypeEntry.value !== 'custom' &&
+      targetPkg.folderName.startsWith(`${currentTypeEntry.value}-`)
+        ? targetPkg.folderName.slice(currentTypeEntry.value.length + 1)
+        : targetPkg.folderName;
+
+    const typePicks = [
+      ...MODULE_TYPE_PICKS.filter((t) => t.value === currentTypeEntry.value).map((t) => ({
+        label: t.label,
+        description: `${t.description} (actual)`,
+        value: t.value,
+      })),
+      ...MODULE_TYPE_PICKS.filter((t) => t.value !== currentTypeEntry.value).map((t) => ({
+        label: t.label,
+        description: t.description,
+        value: t.value,
+      })),
+    ];
+
+    const pickedType = await vscode.window.showQuickPick(typePicks, {
+      title: `lit-nx: Renombrar ${targetPkg.name} (1/3)`,
+      placeHolder: 'Elige mantener el prefijo actual o cambiar el tipo de módulo',
+    });
+    if (!pickedType) return;
+
+    const prefixStr = pickedType.value === 'custom' ? '' : `${pickedType.value}-`;
+    const rawNewName = await vscode.window.showInputBox({
+      title: `lit-nx: Renombrar ${targetPkg.name} (2/3)`,
+      value: currentBaseName,
+      prompt:
+        pickedType.value === 'custom'
+          ? 'Nuevo nombre completo de la carpeta/paquete (minúsculas, números y guiones)'
+          : `Nuevo nombre base (quedará como ${prefixStr}<nombre>)`,
+      placeHolder: currentBaseName,
+      validateInput: (val) => {
+        const clean = val.trim().toLowerCase();
+        if (!clean) return 'Ingresa el nuevo nombre del módulo.';
+        if (!VALID_MODULE_NAME_REGEX.test(clean)) {
+          return 'Usa minúsculas, números y guiones (ej. auth o panel-usuarios).';
+        }
+        const computedFolder =
+          prefixStr && !clean.startsWith(prefixStr) ? `${prefixStr}${clean}` : clean;
+        if (computedFolder === targetPkg!.folderName) {
+          return 'El nuevo nombre debe ser diferente al actual.';
+        }
+        const collision = idx.packages.find(
+          (p) => p.absPath !== targetPkg!.absPath && p.folderName === computedFolder
+        );
+        if (collision) {
+          return `Ya existe el módulo "${collision.name}" (${collision.relativePath}).`;
+        }
+        return null;
+      },
+    });
+    if (!rawNewName) return;
+
+    const cleanNewName = rawNewName.trim().toLowerCase();
+    const cfg = vscode.workspace.getConfiguration('litNx');
+    const configuredCliPath = cfg.get<string>('cliPath', '');
+
+    let dryRes;
+    try {
+      dryRes = await runLitNxRenameModuleCli({
+        configuredCliPath,
+        workspaceRoot: idx.workspaceRoot,
+        packageSelector: targetPkg.name,
+        newName: cleanNewName,
+        type: pickedType.value,
+        renameMainComponent: true,
+        dryRun: true,
+      });
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `lit-nx: No se pudo preparar el renombrado: ${(err as Error).message}`
+      );
+      return;
+    }
+
+    const preview = dryRes.rename;
+    const confirmItems = preview.mainComponentRenamed
+      ? [
+          {
+            label: `$(edit) Renombrar módulo y componente principal (<${preview.mainComponentRenamed.oldTag}> → <${preview.mainComponentRenamed.newTag}>)`,
+            description: 'Recomendado',
+            detail: `${preview.oldPackageName} → ${preview.newPackageName} · ${preview.totalFilesUpdated} archivo(s), ${preview.totalReplacements} cambio(s).`,
+            renameMainComponent: true,
+          },
+          {
+            label: `$(folder) Renombrar solo el módulo (mantener <${preview.mainComponentRenamed.oldTag}>)`,
+            description: 'Solo paquete',
+            detail: `Renombra carpeta, package.json, imports, dependencias y hierarchyIds sin cambiar el tag.`,
+            renameMainComponent: false,
+          },
+        ]
+      : [
+          {
+            label: `$(edit) Confirmar renombrado: ${preview.oldPackageName} → ${preview.newPackageName}`,
+            description: `${preview.oldRelativePath} → ${preview.newRelativePath}`,
+            detail: `${preview.totalFilesUpdated} archivo(s) y ${preview.totalReplacements} cambio(s) en el workspace.`,
+            renameMainComponent: false,
+          },
+        ];
+
+    const pickedConfirm = await vscode.window.showQuickPick(confirmItems, {
+      title: `lit-nx: Confirmar renombrado (3/3)`,
+      placeHolder: `${preview.oldPackageName} → ${preview.newPackageName}`,
+    });
+    if (!pickedConfirm) return;
+
+    await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Window,
+        title: `lit-nx: Renombrando ${preview.oldPackageName} → ${preview.newPackageName}...`,
+      },
+      async () => {
+        try {
+          const res = await runLitNxRenameModuleCli({
+            configuredCliPath,
+            workspaceRoot: idx.workspaceRoot,
+            packageSelector: targetPkg!.name,
+            newName: cleanNewName,
+            type: pickedType.value,
+            renameMainComponent: pickedConfirm.renameMainComponent,
+            dryRun: false,
+          });
+
+          moduleComponentsProvider.setPinnedPackage(res.rename.newModuleDir);
+          const refreshed = workspaceCache.refreshRoot(idx.workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+
+          // Re-link workspace dependencies if any package consumed the renamed module
+          if (res.rename.dependentsAffected.length > 0) {
+            const configuredPm = cfg.get<'auto' | 'npm' | 'bun' | 'pnpm'>('packageManager', 'auto');
+            const pm = detectPackageManager(idx.workspaceRoot, configuredPm);
+            const installRes = await runWorkspaceInstall(idx.workspaceRoot, pm);
+            if (installRes.ok) {
+              try {
+                await vscode.commands.executeCommand('typescript.restartTsServer');
+              } catch {
+                // ignore if TS server command unavailable
+              }
+            }
+          }
+
+          const compPart = res.rename.mainComponentRenamed
+            ? ` · <${res.rename.mainComponentRenamed.oldTag}> → <${res.rename.mainComponentRenamed.newTag}>`
+            : '';
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: ${res.rename.oldPackageName} → ${res.rename.newPackageName}${compPart} (${res.rename.totalFilesUpdated} archivo(s))`,
+            6000
+          );
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `lit-nx: Error renombrando módulo: ${(err as Error).message}`
+          );
+        }
+      }
+    );
   };
 
   const applyViteTemplateSync = async (workspaceRoot: string, packages?: string[]) => {
@@ -1259,7 +1477,35 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const containing = uri?.scheme === 'file' ? findContainingPackage(idx, uri.fsPath) : null;
       await runChangeModuleModeFlow(idx, containing?.name);
-    })
+    }),
+    vscode.commands.registerCommand(
+      'litNx.renameModule',
+      async (arg?: vscode.Uri | CatalogPackageTreeItem | ModuleHeaderTreeItem) => {
+        let idx: WorkspaceIndex | null = null;
+        let preselectedName: string | undefined;
+
+        if (arg instanceof CatalogPackageTreeItem || arg instanceof ModuleHeaderTreeItem) {
+          idx = workspaceCache.getIndexForPath(arg.pkg.absPath);
+          preselectedName = arg.pkg.name;
+        } else if (arg && 'scheme' in arg && arg.scheme === 'file') {
+          idx = workspaceCache.getIndexForPath(arg.fsPath);
+          if (idx) {
+            preselectedName = findContainingPackage(idx, arg.fsPath)?.name;
+          }
+        } else {
+          idx = workspaceCache.getActiveIndex();
+        }
+
+        if (!idx) {
+          void vscode.window.showWarningMessage(
+            'lit-nx: No se detectó un workspace Nx (nx.json o package.json con workspaces).'
+          );
+          return;
+        }
+        const refreshed = workspaceCache.refreshRoot(idx.workspaceRoot) ?? idx;
+        await runRenameModuleFlow(refreshed, preselectedName);
+      }
+    )
   );
 
   const createModuleInDir = async (workspaceRoot: string, targetParentDir: string) => {
@@ -1457,8 +1703,17 @@ export function activate(context: vscode.ExtensionContext): void {
 
         inFlightAutoFolders.add(absPath);
         try {
-          const dup = findDuplicateComponentTag(idx, check.tag, check.targetDir);
-          await scaffoldComponentDirect(check.targetDir, check.tag, dup.duplicate);
+          const applyId = idx.componentIdMode !== 'off';
+          const created = await scaffoldComponentDirect(check.targetDir, check.tag, {
+            autoRename: true,
+            withId: applyId,
+            renameDir: applyId,
+          });
+          if (created?.targetDir && path.resolve(created.targetDir) !== absPath) {
+            const renamedAbs = path.resolve(created.targetDir);
+            inFlightAutoFolders.add(renamedAbs);
+            setTimeout(() => inFlightAutoFolders.delete(renamedAbs), 1500);
+          }
           workspaceCache.refreshRoot(idx.workspaceRoot);
           syncDiagnosticsAndStatus();
         } finally {
@@ -1490,6 +1745,10 @@ export function activate(context: vscode.ExtensionContext): void {
         onChangeModuleMode: (packageName) => {
           const current = workspaceCache.refreshRoot(idx.workspaceRoot) ?? idx;
           void runChangeModuleModeFlow(current, packageName);
+        },
+        onRenameModule: (packageName) => {
+          const current = workspaceCache.refreshRoot(idx.workspaceRoot) ?? idx;
+          void runRenameModuleFlow(current, packageName);
         },
         onDiagnoseWorkspace: () => {
           void runDiagnoseFlow(idx.workspaceRoot);

@@ -21,7 +21,7 @@
       <a class="brand" href="#">
         <img src="./favicon.svg" alt="" width="26" height="26" />
         <span>lit-nx</span>
-        <span class="brand-tag" id="release-badge">v0.3.1</span>
+        <span class="brand-tag" id="release-badge">v0.4.0</span>
       </a>
 
       <nav class="nav" aria-label="Navegación principal">
@@ -120,12 +120,12 @@
               <div class="tui-row active">❯ 1. Crear componente Lit [page-login]</div>
               <div class="tui-row">  2. Migrar componentes a ID jerárquico <span class="tui-dim">— always</span></div>
               <div class="tui-row">  3. Crear módulo (package) <span class="tui-dim">— interno / externo</span></div>
-              <div class="tui-row">  4. Modo de módulo (interno ↔ externo)</div>
-              <div class="tui-row">  5. Plantilla vite.template.ts <span class="tui-dim">— OK</span></div>
-              <div class="tui-row">  6. Diagnosticar / reparar tsconfig <span class="tui-dim">— OK</span></div>
+              <div class="tui-row">  4. Renombrar módulo <span class="tui-dim">— carpeta, refs y componente</span></div>
+              <div class="tui-row">  5. Modo de módulo (interno ↔ externo)</div>
+              <div class="tui-row">  6. Plantilla vite.template.ts <span class="tui-dim">— OK</span></div>
               <div class="tui-row" style="margin-top:8px;">
                 <span class="tui-ok">✓</span>
-                <span>packages/page-login/src/{ui-card-k4.ts, ui.card-k4.ts, ui-card-k4.css}</span>
+                <span>packages/page-login/src/target-card-k4/{target-card-k4.ts, target.card-k4.ts, .css}</span>
               </div>
             </div>
             <div class="preview-graph">
@@ -223,9 +223,9 @@
             <p><code>tsconfig.base.json</code> limpio para Lit, diagnóstico automático (<code>lit-nx doctor</code>) y conversión en cualquier momento entre módulo interno y librería compilable (<code>dist/</code>).</p>
           </article>
           <article class="card">
-            <span class="card-mono">04 · IDs y vite.template.ts</span>
+            <span class="card-mono">04 · IDs, Rename y Vite</span>
             <h3>Escalabilidad sin colisiones</h3>
-            <p>IDs jerárquicos cortos (<code>&lt;ui-card-k4&gt;</code>) con migración global de referencias y plantilla opcional <code>vite.template.ts</code> sincronizable en todos tus módulos.</p>
+            <p>IDs jerárquicos cortos (<code>&lt;target-card-k4&gt;</code>) con auto-renombramiento de carpeta al crear la terna, renombrado seguro de módulos y plantilla <code>vite.template.ts</code> sincronizable.</p>
           </article>
         </div>
       </div>
@@ -250,8 +250,8 @@
               <small>Monorepo Nx + Lit desde cero</small>
             </button>
             <button class="cli-tab" role="tab" type="button" data-cli-tab="module" aria-selected="true">
-              lit-nx module / mode
-              <small>Interno o librería compilable</small>
+              lit-nx module / rename / mode
+              <small>Crear, renombrar y cambiar modo</small>
             </button>
             <button class="cli-tab" role="tab" type="button" data-cli-tab="component" aria-selected="false">
               lit-nx component / migrate
@@ -310,21 +310,22 @@
             </p>
           </article>
           <article class="card">
-            <span class="card-mono">Panel lateral + Exposición</span>
-            <h3>Activity Bar "Lit Nx" en dos secciones</h3>
+            <span class="card-mono">Panel lateral + Renombrar módulo</span>
+            <h3>Activity Bar "Lit Nx" y acciones en 1 clic</h3>
             <p>
-              Gestiona con 1 clic qué componentes del módulo activo se exponen en <code>src/index.ts</code>
-              (los <code>page-*</code> mantienen subcomponentes privados por defecto) y consulta el catálogo
-              completo de módulos y componentes del proyecto.
+              Expón u oculta componentes del módulo activo en <code>src/index.ts</code> (los <code>page-*</code>
+              mantienen subcomponentes privados por defecto) y <strong>renombra módulos desde la UI</strong>
+              (explorador, sidebar o grafo) actualizando carpeta, <code>package.json</code>, imports,
+              <code>hierarchyIds</code> y componente principal.
             </p>
           </article>
           <article class="card">
-            <span class="card-mono">Diagnósticos + Grafo + Migración</span>
-            <h3>QuickFixes en vivo y migración global</h3>
+            <span class="card-mono">Auto-scaffold + Diagnósticos + Grafo</span>
+            <h3>Carpetas con ID jerárquico y QuickFixes</h3>
             <p>
-              Detecta incongruencias de <code>tsconfig</code> y tags duplicados con QuickFixes en el editor,
-              migra componentes a IDs jerárquicos cortos actualizando referencias en todo el proyecto,
-              sincroniza <code>vite.template.ts</code> y explora el grafo de dependencias.
+              Al crear una carpeta como <code>target-card/</code> dentro de <code>src/</code>, aplica el ID
+              jerárquico del módulo, la renombra a <code>target-card-&lt;id&gt;/</code> y genera la terna dentro.
+              Incluye diagnósticos de <code>tsconfig</code>, migración global y grafo de dependencias.
             </p>
           </article>
         </div>

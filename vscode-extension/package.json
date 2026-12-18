@@ -1,8 +1,8 @@
 {
   "name": "lit-nx-devlayer",
   "displayName": "Lit Nx DevLayer",
-  "description": "Smart @scope/@lit Lit component autocomplete, sidebar exposure manager, tsconfig/mode diagnostics, visual workspace dependency graph, and component triplet generator backed by lit-nx CLI.",
-  "version": "0.3.1",
+  "description": "Smart @scope/@lit Lit component autocomplete, sidebar exposure manager, module rename, tsconfig/mode diagnostics, visual workspace dependency graph, and folder-aware component triplet generator backed by lit-nx CLI.",
+  "version": "0.4.0",
   "publisher": "devtoolscli",
   "license": "MIT",
   "repository": {
@@ -34,6 +34,7 @@
     "onLanguage:json",
     "onLanguage:jsonc",
     "onCommand:litNx.createModule",
+    "onCommand:litNx.renameModule",
     "onCommand:litNx.createComponent",
     "onCommand:litNx.migrateComponent",
     "onCommand:litNx.changeModuleMode",
@@ -73,6 +74,12 @@
         "command": "litNx.createModule",
         "title": "lit-nx: Nuevo módulo...",
         "category": "lit-nx"
+      },
+      {
+        "command": "litNx.renameModule",
+        "title": "lit-nx: Renombrar módulo...",
+        "category": "lit-nx",
+        "icon": "$(edit)"
       },
       {
         "command": "litNx.createComponent",
@@ -176,6 +183,11 @@
           "when": "explorerResourceIsFolder && resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+$/"
         },
         {
+          "command": "litNx.renameModule",
+          "group": "navigation@11",
+          "when": "explorerResourceIsFolder && resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+$/"
+        },
+        {
           "command": "litNx.migrateComponent",
           "group": "navigation@11",
           "when": "resourcePath =~ /[\\\\/](packages|apps)[\\\\/][^\\\\/]+[\\\\/]src[\\\\/].*\\.ts$/"
@@ -220,6 +232,11 @@
       ],
       "view/item/context": [
         {
+          "command": "litNx.renameModule",
+          "when": "view == litNx.moduleComponentsView && viewItem == litActiveModuleHeader",
+          "group": "inline@1"
+        },
+        {
           "command": "litNx.exposeComponent",
           "when": "view == litNx.moduleComponentsView && viewItem == litComponentPrivate",
           "group": "inline@1"
@@ -243,6 +260,11 @@
           "command": "litNx.openPackageJsonFromCatalog",
           "when": "view == litNx.workspaceCatalogView && viewItem == litCatalogPackage",
           "group": "inline@2"
+        },
+        {
+          "command": "litNx.renameModule",
+          "when": "view == litNx.workspaceCatalogView && viewItem == litCatalogPackage",
+          "group": "inline@3"
         }
       ],
       "commandPalette": [
@@ -295,7 +317,7 @@
         "litNx.autoScaffoldComponentOnFolderCreate": {
           "type": "boolean",
           "default": true,
-          "description": "Al crear una carpeta vacía con guion (ej. ui-card) dentro de packages/<módulo>/src/, genera automáticamente la terna del componente Lit con el mismo nombre."
+          "description": "Al crear una carpeta vacía con guion (ej. target-card) dentro de packages/<módulo>/src/, aplica automáticamente el ID jerárquico del módulo, renombra la carpeta (<tag>-<id>) y genera dentro la terna del componente Lit."
         },
         "litNx.autoSyncViteTemplateOnSave": {
           "type": "boolean",

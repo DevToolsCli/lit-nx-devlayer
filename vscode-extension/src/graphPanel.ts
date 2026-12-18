@@ -7,6 +7,7 @@ export interface GraphPanelCallbacks {
   onRefresh: () => WorkspaceIndex | null;
   onCreateComponentInDir: (targetDir: string) => void;
   onChangeModuleMode: (packageName: string) => void;
+  onRenameModule: (packageName: string) => void;
   onDiagnoseWorkspace: () => void;
   onSyncViteTemplate: () => void;
 }
@@ -60,6 +61,10 @@ export class DependencyGraphPanel {
         }
         if (msg.type === 'changeMode' && msg.packageName) {
           this.callbacks.onChangeModuleMode(msg.packageName);
+          return;
+        }
+        if (msg.type === 'renameModule' && msg.packageName) {
+          this.callbacks.onRenameModule(msg.packageName);
           return;
         }
         if (msg.type === 'diagnose') {
@@ -492,6 +497,7 @@ export class DependencyGraphPanel {
         '<div class="ins-actions">' +
           '<button class="primary" id="act-pkg">Abrir package.json</button>' +
           (pkg.entryPoint ? '<button id="act-entry">Abrir entrada</button>' : '') +
+          '<button id="act-rename">Renombrar módulo</button>' +
           '<button id="act-mode">Cambiar modo</button>' +
           '<button id="act-comp">Nuevo componente Lit</button>' +
         '</div>' +
@@ -505,6 +511,9 @@ export class DependencyGraphPanel {
       });
       document.getElementById('act-entry')?.addEventListener('click', () => {
         vscode.postMessage({ type: 'openEntry', entryPoint: pkg.entryPoint });
+      });
+      document.getElementById('act-rename')?.addEventListener('click', () => {
+        vscode.postMessage({ type: 'renameModule', packageName: pkg.name });
       });
       document.getElementById('act-mode')?.addEventListener('click', () => {
         vscode.postMessage({ type: 'changeMode', packageName: pkg.name });

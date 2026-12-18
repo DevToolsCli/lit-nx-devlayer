@@ -175,6 +175,7 @@ export interface ScaffoldComponentOptions {
   exportFromIndex?: boolean;
   withId?: boolean;
   autoRename?: boolean;
+  renameDir?: boolean;
   force?: boolean;
 }
 
@@ -184,6 +185,7 @@ export interface ScaffoldComponentResult {
   files: ScaffoldFileResult[];
   exportedInIndex: string | null;
   renamedFrom?: string;
+  renamedDirFrom?: string;
   hierarchyId?: string;
 }
 
@@ -205,8 +207,9 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
     opts.prefix,
     opts.ctx.config.component.styleImportSuffix
   );
+  const originalTag = spec.tag;
 
-  const targetDir = opts.dir
+  let targetDir = opts.dir
     ? path.resolve(opts.ctx.cwd, opts.dir)
     : resolveDefaultComponentDir(opts.ctx);
 
@@ -217,6 +220,7 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
     }) ?? opts.ctx.currentPackage;
 
   let renamedFrom: string | undefined;
+  let renamedDirFrom: string | undefined;
   let hierarchyId: string | undefined;
 
   if (opts.ctx.inWorkspace) {
@@ -301,6 +305,28 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
     }
   }
 
+  if (
+    opts.renameDir &&
+    spec.tag !== originalTag &&
+    path.basename(targetDir) === originalTag &&
+    fs.existsSync(targetDir) &&
+    fs.statSync(targetDir).isDirectory()
+  ) {
+    const srcDir = containingPkg
+      ? path.join(containingPkg.absPath, opts.ctx.config.component.defaultDir)
+      : null;
+    const isPackageSrcRoot = srcDir ? path.resolve(targetDir) === path.resolve(srcDir) : false;
+    const isEmptyDir = fs.readdirSync(targetDir).length === 0;
+    if (!isPackageSrcRoot && isEmptyDir) {
+      const nextTargetDir = path.join(path.dirname(targetDir), spec.tag);
+      if (!fs.existsSync(nextTargetDir)) {
+        fs.renameSync(targetDir, nextTargetDir);
+        renamedDirFrom = targetDir;
+        targetDir = nextTargetDir;
+      }
+    }
+  }
+
   const viewAbs = path.join(targetDir, spec.viewFile);
   const logicAbs = path.join(targetDir, spec.logicFile);
   const styleAbs = path.join(targetDir, spec.styleFile);
@@ -366,6 +392,7 @@ export function scaffoldComponent(opts: ScaffoldComponentOptions): ScaffoldCompo
     files,
     exportedInIndex,
     ...(renamedFrom ? { renamedFrom } : {}),
+    ...(renamedDirFrom ? { renamedDirFrom } : {}),
     ...(hierarchyId ? { hierarchyId } : {}),
   };
 }

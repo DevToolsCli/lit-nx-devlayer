@@ -43,6 +43,7 @@ export interface SingleComponentMigrationPlan {
   duplicateProtected: boolean;
   referenceEdits: FileReferenceEdit[];
   fileRenames: FileRenamePlan[];
+  dirRename: FileRenamePlan | null;
   totalOccurrences: number;
 }
 
@@ -353,6 +354,36 @@ function planTripletFileRenames(
   return renames;
 }
 
+function planComponentDirRename(
+  workspaceRoot: string,
+  ownerPkgSrcDir: string,
+  entry: RegisteredComponentTag,
+  newTag: string,
+  allRegistered: RegisteredComponentTag[]
+): FileRenamePlan | null {
+  const dir = path.resolve(path.dirname(entry.filePath));
+  if (dir === path.resolve(ownerPkgSrcDir)) return null;
+  if (path.basename(dir) !== entry.tag || entry.tag === newTag) return null;
+
+  // Ensure no other component lives inside this component's dedicated folder
+  const hasOtherComponent = allRegistered.some((other) => {
+    if (path.resolve(other.filePath) === path.resolve(entry.filePath)) return false;
+    const rel = path.relative(dir, other.filePath);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  });
+  if (hasOtherComponent) return null;
+
+  const toAbs = path.join(path.dirname(dir), newTag);
+  if (fs.existsSync(toAbs)) return null;
+
+  return {
+    fromAbs: dir,
+    toAbs,
+    fromRel: path.relative(workspaceRoot, dir).replace(/\\/g, '/'),
+    toRel: path.relative(workspaceRoot, toAbs).replace(/\\/g, '/'),
+  };
+}
+
 export function migrateComponents(opts: {
   ctx: WorkspaceContext;
   target?: string;
@@ -438,9 +469,13 @@ export function migrateComponents(opts: {
       allRegistered
     );
 
+    const ownerSrcDir = path.join(ownerPkg.absPath, opts.ctx.config.component.defaultDir);
     const fileRenames = opts.renameFiles
       ? planTripletFileRenames(workspaceRoot, entry, newTag)
       : [];
+    const dirRename = opts.renameFiles
+      ? planComponentDirRename(workspaceRoot, ownerSrcDir, entry, newTag, allRegistered)
+      : null;
 
     const oldSpec = parseComponentSpec(entry.tag);
     const newSpec = parseComponentSpec(newTag);
@@ -479,12 +514,22 @@ export function migrateComponents(opts: {
         let finalOccurrences = replaced.occurrences;
         const previewLines = [...replaced.previewLines];
 
-        // If renaming triplet files, also update internal triplet imports, src/index.ts exports, and index.html script src
-        if (fileRenames.length > 0 && pkg.absPath === ownerPkg.absPath) {
+        // If renaming triplet files (and optionally component folder), also update internal triplet imports, src/index.ts exports, and index.html script src
+        if ((fileRenames.length > 0 || dirRename) && pkg.absPath === ownerPkg.absPath) {
           const pathReplacements: Array<[string, string]> = [];
           if (isDef) {
             pathReplacements.push([oldSpec.logicImportPath, newSpec.logicImportPath]);
             pathReplacements.push([oldSpec.styleFile, newSpec.styleFile]);
+          }
+          if (dirRename) {
+            pathReplacements.push([`/${entry.tag}/${oldSpec.viewFile}`, `/${newTag}/${newSpec.viewFile}`]);
+            pathReplacements.push([`./${entry.tag}/${oldSpec.viewFile}`, `./${newTag}/${newSpec.viewFile}`]);
+            pathReplacements.push([`/${entry.tag}/${entry.tag}"`, `/${newTag}/${newTag}"`]);
+            pathReplacements.push([`/${entry.tag}/${entry.tag}'`, `/${newTag}/${newTag}'`]);
+            pathReplacements.push([`./${entry.tag}/${entry.tag}"`, `./${newTag}/${newTag}"`]);
+            pathReplacements.push([`./${entry.tag}/${entry.tag}'`, `./${newTag}/${newTag}'`]);
+            pathReplacements.push([`/${entry.tag}/`, `/${newTag}/`]);
+            pathReplacements.push([`./${entry.tag}/`, `./${newTag}/`]);
           }
           pathReplacements.push([`/${oldSpec.viewFile}`, `/${newSpec.viewFile}`]);
           pathReplacements.push([`/${entry.tag}"`, `/${newTag}"`]);
@@ -525,6 +570,7 @@ export function migrateComponents(opts: {
       duplicateProtected,
       referenceEdits,
       fileRenames,
+      dirRename,
       totalOccurrences: referenceEdits.reduce((sum, e) => sum + e.occurrences, 0),
     });
   }
@@ -539,6 +585,9 @@ export function migrateComponents(opts: {
         if (fs.existsSync(ren.fromAbs) && !fs.existsSync(ren.toAbs)) {
           fs.renameSync(ren.fromAbs, ren.toAbs);
         }
+      }
+      if (plan.dirRename && fs.existsSync(plan.dirRename.fromAbs) && !fs.existsSync(plan.dirRename.toAbs)) {
+        fs.renameSync(plan.dirRename.fromAbs, plan.dirRename.toAbs);
       }
     }
   }
@@ -568,7 +617,10 @@ export function migrateComponents(opts: {
         isDefinitionFile: e.isDefinitionFile,
         previewLines: e.previewLines,
       })),
-      filesRenamed: p.fileRenames.map((r) => ({ from: r.fromRel, to: r.toRel })),
+      filesRenamed: [
+        ...p.fileRenames.map((r) => ({ from: r.fromRel, to: r.toRel })),
+        ...(p.dirRename ? [{ from: p.dirRename.fromRel, to: p.dirRename.toRel }] : []),
+      ],
       totalOccurrences: p.totalOccurrences,
     })),
     totalComponents: plans.length,

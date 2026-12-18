@@ -10,6 +10,7 @@ import { MigrateView } from './views/MigrateView.tsx';
 import { ModuleWizard } from './views/ModuleWizard.tsx';
 import { PackageModeView } from './views/PackageModeView.tsx';
 import { ProjectWizard } from './views/ProjectWizard.tsx';
+import { RenameModuleView } from './views/RenameModuleView.tsx';
 import { SkillsView } from './views/SkillsView.tsx';
 import { UpdateView } from './views/UpdateView.tsx';
 import { ViteTemplateView } from './views/ViteTemplateView.tsx';
@@ -111,6 +112,15 @@ export async function runModuleWizard(ctx: WorkspaceContext): Promise<string | u
   return runInk<string | undefined>((done) => <ModuleWizard ctx={ctx} onDone={done} />);
 }
 
+export async function runRenameModuleView(
+  ctx: WorkspaceContext,
+  initialPackage?: WorkspacePackage | null
+): Promise<string | undefined> {
+  return runInk<string | undefined>((done) => (
+    <RenameModuleView ctx={ctx} initialPackage={initialPackage} onDone={done} />
+  ));
+}
+
 export async function runDoctorView(ctx: WorkspaceContext): Promise<string | undefined> {
   return runInk<string | undefined>((done) => <DoctorView ctx={ctx} onDone={done} />);
 }
@@ -182,6 +192,8 @@ export async function runMainMenuLoop(
       statusMessage = await runMigrateView(ctx);
     } else if (action === 'module') {
       statusMessage = await runModuleWizard(ctx);
+    } else if (action === 'rename-module') {
+      statusMessage = await runRenameModuleView(ctx);
     } else if (action === 'mode') {
       statusMessage = await runPackageModeView(ctx);
     } else if (action === 'vite-template') {

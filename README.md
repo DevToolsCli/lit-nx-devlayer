@@ -83,6 +83,10 @@ lit-nx project frontend-web --scope @org --config-in package --json
 lit-nx module login --type page --mode internal --description "Pantalla de acceso" --json
 lit-nx module ui-kit --type component --mode external --description "Librería compilable para npm" --json
 
+# Renombrar un módulo (carpeta, package.json, imports, dependencias, hierarchyIds y componente principal)
+lit-nx rename-module page-login auth --type page --dry-run --json
+lit-nx rename-module page-login auth --type page --json
+
 # Convertir más adelante cualquier módulo entre interno y librería externa compilable
 lit-nx mode page-login --to external --json
 lit-nx mode page-login --to internal --json
@@ -99,8 +103,8 @@ lit-nx vite-template sync --json
 
 # Crear un componente Lit en terna (.ts, .logic.ts, .css) y re-exportarlo en src/index.ts
 lit-nx component ui-login-card --dir packages/page-login/src --json
-# con ID jerárquico corto (<tag>-<id>) o auto-renombrado en colisión:
-lit-nx component ui-card --with-id --auto-rename --json
+# con ID jerárquico corto (<tag>-<id>), auto-renombrado en colisión y renombramiento de carpeta destino:
+lit-nx component target-card --dir packages/page-login/src/target-card --with-id --auto-rename --rename-dir --json
 
 # Migrar componentes existentes a IDs jerárquicos cortos actualizando referencias en todo el proyecto
 lit-nx migrate motor-modal --dry-run --json
@@ -194,15 +198,15 @@ lit-nx config init --in package   # guarda bajo "nx-lit" en package.json
 - **Funciones en el editor:**
   1. **Autocompletado contextual de componentes Lit (`@<scope>` y `@lit`) e imports entre paquetes:** al escribir el scope del proyecto (ej. `@org`) o `@lit`, despliega los componentes Lit de otros paquetes y adapta la inserción al contexto (`<tag></tag>` dentro de `lit.html\`...\``, declaración tipada en el cuerpo de una clase o invocación `document.createElement(...)` dentro de funciones/métodos), agrega el `import` automáticamente y, al confirmar, verifica de forma discreta exports en `src/index.ts`, `package.json`, `workspaces` y enlaces en `node_modules` ejecutando `install` en la raíz Nx solo cuando hace falta (además de QuickFix para imports manuales).
   2. **Panel lateral "Lit Nx" en la Activity Bar (2 secciones):**
-     - **Componentes del módulo:** lista los componentes del módulo activo con botón de 1 clic para **Exponer / Ocultar** en `src/index.ts` (en módulos `page-*` los subcomponentes nuevos se crean privados por defecto para exponer solo el componente de entrada; el autocompletado `@<scope>`/`@lit` respeta esta encapsulación).
-     - **Proyecto (módulos y componentes):** vista de solo consulta de todos los módulos y componentes del monorepo.
-  3. Panel visual de grafo de dependencias (`lit-nx: Abrir grafo de dependencias`) con detección de ciclos, indicador de modo (`int`/`ext`/`⚠`), acceso directo al diagnóstico y barra de estado.
-  3. **Diagnóstico en vivo de `tsconfig` y modos + QuickFixes:** detecta incongruencias (`TS5069` de `declarationMap`, conflictos con `composite`/`noEmit`, `tsconfig.base.json` sin base Lit, librerías externas incompletas) y ofrece opciones de solución en el editor (`lit-nx: Diagnosticar y reparar configuración`) y mediante QuickFix.
-  4. **Menú contextual jerárquico en el explorador:**
+     - **Componentes del módulo:** lista los componentes del módulo activo con botón de 1 clic para **Exponer / Ocultar** en `src/index.ts` y botón inline para **Renombrar módulo** (en módulos `page-*` los subcomponentes nuevos se crean privados por defecto para exponer solo el componente de entrada; el autocompletado `@<scope>`/`@lit` respeta esta encapsulación).
+     - **Proyecto (módulos y componentes):** catálogo de todos los módulos y componentes del monorepo con accesos directos a `src/index.ts`, `package.json` y **Renombrar módulo**.
+  3. **Panel visual de grafo de dependencias** (`lit-nx: Abrir grafo de dependencias`) con detección de ciclos, indicador de modo (`int`/`ext`/`⚠`), renombrado de módulo desde el inspector, acceso directo al diagnóstico y barra de estado.
+  4. **Diagnóstico en vivo de `tsconfig` y modos + QuickFixes:** detecta incongruencias (`TS5069` de `declarationMap`, conflictos con `composite`/`noEmit`, `tsconfig.base.json` sin base Lit, librerías externas incompletas) y ofrece opciones de solución en el editor (`lit-nx: Diagnosticar y reparar configuración`) y mediante QuickFix.
+  5. **Menú contextual jerárquico en el explorador:**
      - En la raíz o en `packages/` (`apps/`): muestra **`lit-nx: Nuevo módulo...`** (elige tipo + modo interno/externo, delegando en `lit-nx module --json`).
-     - En la carpeta raíz de un módulo: muestra **`lit-nx: Cambiar modo del módulo (interno / externo)...`** (delegando en `lit-nx mode --json`) y **`lit-nx: Nuevo componente Lit...`**.
+     - En la carpeta raíz de un módulo: muestra **`lit-nx: Renombrar módulo...`** (renombra carpeta, `package.json`, imports/dependencias, `hierarchyIds` y componente principal con vista previa), **`lit-nx: Cambiar modo del módulo (interno / externo)...`** y **`lit-nx: Nuevo componente Lit...`**.
      - Dentro de un módulo (`packages/<módulo>/src/...`): muestra **`lit-nx: Nuevo componente Lit...`** (delegando en `lit-nx component --json`, redirigiendo automáticamente a `src/` si haces clic en la raíz del módulo).
-  5. **Auto-scaffolding al crear carpeta:** al crear una carpeta vacía con guion (ej. `ui-card` o `login-form`) dentro de `packages/<módulo>/src/`, genera automáticamente la terna `<nombre>.ts`, `<prefijo.nombre>.ts` y `<nombre>.css` dentro de esa carpeta y la re-exporta en `src/index.ts` (configurable con `litNx.autoScaffoldComponentOnFolderCreate`).
+  6. **Auto-scaffolding al crear carpeta con ID jerárquico:** al crear una carpeta vacía con guion (ej. `target-card` o `ui-card`) dentro de `packages/<módulo>/src/`, aplica automáticamente el ID jerárquico corto del módulo, renombra la carpeta (`target-card-<id>/`), genera dentro la terna (`<tag>-<id>.ts`, `<prefijo.nombre>-<id>.ts`, `<tag>-<id>.css`) y la re-exporta en `src/index.ts` cuando aplica (configurable con `litNx.autoScaffoldComponentOnFolderCreate`).
 
 ---
 

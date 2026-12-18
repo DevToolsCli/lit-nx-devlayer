@@ -10,6 +10,7 @@ export type MainMenuAction =
   | 'component'
   | 'migrate'
   | 'module'
+  | 'rename-module'
   | 'mode'
   | 'vite-template'
   | 'doctor'
@@ -101,6 +102,12 @@ export const MainMenu: React.FC<{
       value: 'module',
       label: 'Crear módulo (package)',
       hint: `Interno o librería externa compilable en ${ctx.config.packagesDir}/`,
+    },
+    {
+      value: 'rename-module',
+      label: 'Renombrar módulo',
+      hint: 'Renombra carpeta, package.json, imports, referencias y componente principal',
+      badge: ctx.currentPackage ? ctx.currentPackage.folderName : undefined,
     },
     {
       value: 'mode',

@@ -6,5 +6,6 @@ vscode-extension/dist/
 !docs/lit-nx-vscode.vsix
 *.tgz
 .conversation-id
+TECHNICAL_NOTES.md
 .DS_Store
 *.log
