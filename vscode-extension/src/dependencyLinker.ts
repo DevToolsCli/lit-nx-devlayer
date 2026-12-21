@@ -240,10 +240,13 @@ export function ensureCrossPackageReferenceHealth(opts: {
       )
     : true;
 
+  // In Nx / npm / bun workspaces, sibling packages under `packages/*` are already symlinked
+  // at `node_modules/<targetPkgName>`. Avoid running a full `npm install` when the symlink
+  // already exists (which is slow and makes npm prune untracked dirs like `node_modules/@api`).
   const needsInstall =
-    consumerAdd.changed ||
     rootWorkspacesUpdated ||
     !symlinkValidBefore ||
+    (!opts.targetPkgDir && consumerAdd.changed) ||
     Boolean(opts.forceInstallIfUnresolved);
 
   return {

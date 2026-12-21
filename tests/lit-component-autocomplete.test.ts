@@ -244,6 +244,31 @@ describe('Workspace Lit component discovery & discreet self-healing linker', () 
     expect(healthAfter.consumerPkgChanged).toBe(false);
     expect(healthAfter.targetEntryUpdated).toBe(false);
     expect(healthAfter.needsInstall).toBe(false);
+
+    // When a NEW consumer module imports component-ui for the FIRST time while the
+    // workspace symlink ALREADY exists, it records the dependency without triggering
+    // an unnecessary root `npm install` (which would prune untracked dirs like `node_modules/@api`).
+    const homeMod = scaffoldModule({
+      ctx: resolveWorkspaceContext(root),
+      name: 'home',
+      type: 'page',
+      mode: 'internal',
+    });
+    const healthFirstImportWithExistingSymlink = ensureCrossPackageReferenceHealth({
+      workspaceRoot: root,
+      consumerPkgDir: homeMod.moduleDir,
+      targetPkgName: uiPkg.name,
+      targetPkgDir: uiPkg.absPath,
+      versionSpec: '*',
+      componentRelFromSrc: badgeComp.relFromSrc,
+    });
+    expect(healthFirstImportWithExistingSymlink.consumerPkgChanged).toBe(true);
+    expect(healthFirstImportWithExistingSymlink.symlinkValidBefore).toBe(true);
+    expect(healthFirstImportWithExistingSymlink.needsInstall).toBe(false);
+    const homePkgJson = JSON.parse(
+      fs.readFileSync(path.join(homeMod.moduleDir, 'package.json'), 'utf8')
+    );
+    expect(homePkgJson.dependencies['@flotip/component-ui']).toBe('*');
   });
 });
 

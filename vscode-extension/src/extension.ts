@@ -343,8 +343,31 @@ export function activate(context: vscode.ExtensionContext): void {
         forceInstallIfUnresolved: unresolvedInTs,
       });
 
-      if (!health.needsInstall && health.actions.length === 0) {
-        // Already linked & healthy; schedule a discreet follow-up check in case TS reports a delayed error
+      if (!health.needsInstall) {
+        if (health.actions.length > 0) {
+          const refreshed = workspaceCache.refreshRoot(opts.workspaceRoot);
+          syncDiagnosticsAndStatus();
+          if (refreshed && DependencyGraphPanel.current) {
+            DependencyGraphPanel.current.update(refreshed);
+          }
+          if (health.targetEntryUpdated || health.targetPkgJsonFixed) {
+            try {
+              await vscode.commands.executeCommand('typescript.restartTsServer');
+            } catch {
+              // ignore if TS extension is not active
+            }
+          }
+          const label = opts.componentTag
+            ? `<${opts.componentTag}> (${opts.targetPkgName})`
+            : opts.targetPkgName;
+          vscode.window.setStatusBarMessage(
+            `$(check) lit-nx: ${label} ${health.consumerPkgChanged ? 'registrado' : 'verificado'}`,
+            3500
+          );
+        }
+
+        // Already linked in workspace node_modules; schedule a discreet follow-up check
+        // only in case TypeScript reports a delayed module resolution error.
         if (opts.documentUri) {
           setTimeout(() => {
             if (hasTsModuleRecognitionError(opts.documentUri, opts.targetPkgName)) {
@@ -364,19 +387,6 @@ export function activate(context: vscode.ExtensionContext): void {
             }
           }, 1200);
         }
-        return;
-      }
-
-      if (!health.needsInstall) {
-        const refreshed = workspaceCache.refreshRoot(opts.workspaceRoot);
-        syncDiagnosticsAndStatus();
-        if (refreshed && DependencyGraphPanel.current) {
-          DependencyGraphPanel.current.update(refreshed);
-        }
-        vscode.window.setStatusBarMessage(
-          `$(check) lit-nx: ${opts.componentTag ? `<${opts.componentTag}>` : opts.targetPkgName} verificado`,
-          3500
-        );
         return;
       }
 
