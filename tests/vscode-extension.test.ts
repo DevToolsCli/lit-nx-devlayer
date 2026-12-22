@@ -7,9 +7,12 @@ import { scaffoldModule, scaffoldProject } from '../src/core/scaffold.ts';
 import {
   buildEditorCommandArgs,
   ensureVsCodeExtensionInstalled,
+  getEditorStoragePath,
   getVsCodeExtensionStatus,
   installVsCodeExtension,
+  listEditorProfiles,
   resolveVsCodeProfile,
+  selectAndInstallVsCodeExtension,
   uninstallVsCodeExtension,
   VSCODE_BUNDLED_VERSION,
   VSCODE_EXTENSION_ID,
@@ -345,7 +348,7 @@ describe('Windows CLI runner quoting & VSIX icon packaging', () => {
     expect(resolved).toEqual({ command: localCmd, prefixArgs: [] });
   });
 
-  test('declares valid PNG extension icon and bundles it into the VSIX archive', () => {
+  test('declares valid PNG extension icon and bundles it into dist/ and docs/ VSIX archives', () => {
     const repoRoot = path.resolve(import.meta.dir, '..');
     const extPkg = JSON.parse(
       fs.readFileSync(path.join(repoRoot, 'vscode-extension', 'package.json'), 'utf8')
@@ -353,11 +356,15 @@ describe('Windows CLI runner quoting & VSIX icon packaging', () => {
     expect(extPkg.icon).toBe('media/icon.png');
 
     const iconBuf = fs.readFileSync(path.join(repoRoot, 'vscode-extension', 'media', 'icon.png'));
-    // Valid PNG signature: 89 50 4E 47 0D 0A 1A 0A
     expect(Array.from(iconBuf.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-    const vsixBuf = fs.readFileSync(path.join(repoRoot, 'docs', 'lit-nx-vscode.vsix'));
-    expect(vsixBuf.includes(Buffer.from('extension/media/icon.png'))).toBe(true);
+    for (const rel of ['dist/lit-nx-vscode.vsix', 'docs/lit-nx-vscode.vsix']) {
+      const vsixPath = path.join(repoRoot, rel);
+      expect(fs.existsSync(vsixPath)).toBe(true);
+      const vsixBuf = fs.readFileSync(vsixPath);
+      expect(vsixBuf.readUInt32LE(0)).toBe(0x04034b50);
+      expect(vsixBuf.includes(Buffer.from('extension/media/icon.png'))).toBe(true);
+    }
   });
 });
 
@@ -476,7 +483,7 @@ describe('VS Code --profile propagation across CLI core & installer scripts', ()
     }
   });
 
-  test('PowerShell installers alias -Profile to $EditorProfile to avoid $PROFILE collision', () => {
+  test('PowerShell installers alias -Profile to $EditorProfile, have UTF-8 BOM, and avoid irm | iex', () => {
     const repoRoot = path.resolve(import.meta.dir, '..');
     for (const rel of ['docs/install.ps1', 'docs/install-vscode.ps1']) {
       const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -484,5 +491,188 @@ describe('VS Code --profile propagation across CLI core & installer scripts', ()
       expect(content).toContain('[string]$EditorProfile');
       expect(content).not.toMatch(/\$Profile\b/);
     }
+
+    const ps1Buf = fs.readFileSync(path.join(repoRoot, 'docs', 'install-vscode.ps1'));
+    expect(Array.from(ps1Buf.subarray(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    expect(ps1Buf.toString('utf8')).not.toMatch(/irm\s+.*\|\s*iex/i);
+  });
+
+  test('listEditorProfiles deduplicates storage.json and selectAndInstallVsCodeExtension covers single, all, manual, and cancel', async () => {
+    const dir = createTempDir();
+    const stateFile = path.join(dir, 'vscode-state.json');
+    const storagePath = path.join(dir, 'storage.json');
+    const prevStateEnv = process.env.LIT_NX_VSCODE_STATE_PATH;
+    process.env.LIT_NX_VSCODE_STATE_PATH = stateFile;
+
+    try {
+      fs.writeFileSync(
+        storagePath,
+        JSON.stringify({
+          userDataProfiles: [
+            { location: 'aaa', name: 'navi-flotip' },
+            { location: 'bbb', name: 'DevToolsCli' },
+            { location: 'dup', name: 'NAVI-FLOTIP' },
+          ],
+        }),
+        'utf8'
+      );
+
+      expect(listEditorProfiles({ storagePath }).map((p) => p.name)).toEqual([
+        'navi-flotip',
+        'DevToolsCli',
+      ]);
+      expect(
+        getEditorStoragePath('code', {
+          platform: 'win32',
+          homedir: 'C:\\Users\\dev',
+          env: { APPDATA: 'C:\\Users\\dev\\AppData\\Roaming' },
+        })
+      ).toContain('Code');
+      expect(
+        getEditorStoragePath('cursor', { platform: 'darwin', homedir: '/Users/dev', env: {} })
+      ).toContain('Library/Application Support/Cursor');
+
+      const installCalls: Array<[string, ...string[]]> = [];
+      const mockRunner: EditorRunner = (editor, args) => {
+        if (editor !== 'code') {
+          return { ok: false, enoent: true, stdout: '', stderr: '', exitCode: 127 };
+        }
+        if (args[0] === '--version') {
+          return { ok: true, enoent: false, stdout: '1.99.0', stderr: '', exitCode: 0 };
+        }
+        if (args.includes('--list-extensions')) {
+          return { ok: true, enoent: false, stdout: '', stderr: '', exitCode: 0 };
+        }
+        if (args.includes('--install-extension')) {
+          installCalls.push([editor, ...args]);
+          return { ok: true, enoent: false, stdout: 'installed', stderr: '', exitCode: 0 };
+        }
+        return { ok: false, enoent: false, stdout: '', stderr: '', exitCode: 1 };
+      };
+
+      // 1. Choose option 2 -> navi-flotip
+      const single = await selectAndInstallVsCodeExtension({
+        storagePath,
+        runner: mockRunner,
+        prompt: async () => '2',
+        output: () => {},
+      });
+      expect(single.ok).toBe(true);
+      expect(single.results).toHaveLength(1);
+      expect(single.results[0].profile).toBe('navi-flotip');
+
+      // 2. Choose option 4 -> All profiles (Default + 2 custom)
+      installCalls.length = 0;
+      const all = await selectAndInstallVsCodeExtension({
+        storagePath,
+        runner: mockRunner,
+        prompt: async () => '4',
+        output: () => {},
+      });
+      expect(all.ok).toBe(true);
+      expect(all.results).toHaveLength(3);
+      expect(installCalls).toHaveLength(3);
+      expect(installCalls.some((c) => c[1] === '--install-extension')).toBe(true);
+      expect(installCalls.some((c) => c[1] === '--profile' && c[2] === 'navi-flotip')).toBe(true);
+      expect(installCalls.some((c) => c[1] === '--profile' && c[2] === 'DevToolsCli')).toBe(true);
+
+      // 3. Choose option 5 -> manual profile
+      const answers = ['5', 'perfil-manual'];
+      const manual = await selectAndInstallVsCodeExtension({
+        storagePath,
+        runner: mockRunner,
+        prompt: async () => answers.shift() ?? '',
+        output: () => {},
+      });
+      expect(manual.ok).toBe(true);
+      expect(manual.results[0].profile).toBe('perfil-manual');
+
+      // 4. Cancel with q
+      const cancelled = await selectAndInstallVsCodeExtension({
+        storagePath,
+        runner: mockRunner,
+        prompt: async () => 'q',
+        output: () => {},
+      });
+      expect(cancelled.ok).toBe(false);
+      expect(cancelled.cancelled).toBe(true);
+    } finally {
+      if (prevStateEnv === undefined) delete process.env.LIT_NX_VSCODE_STATE_PATH;
+      else process.env.LIT_NX_VSCODE_STATE_PATH = prevStateEnv;
+    }
+  });
+
+  test('install-vscode.sh passes bash -n and handles offline profile selection E2E', () => {
+    if (process.platform === 'win32') return;
+    const repoRoot = path.resolve(import.meta.dir, '..');
+    const scriptPath = path.join(repoRoot, 'docs', 'install-vscode.sh');
+    const vsixPath = path.join(repoRoot, 'docs', 'lit-nx-vscode.vsix');
+
+    const syntax = Bun.spawnSync(['bash', '-n', scriptPath]);
+    expect(syntax.exitCode).toBe(0);
+
+    const dir = createTempDir();
+    const binDir = path.join(dir, 'bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const logFile = path.join(dir, 'editor-calls.log');
+    const fakeCode = path.join(binDir, 'code');
+    fs.writeFileSync(fakeCode, `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${logFile}"\nexit 0\n`, 'utf8');
+    fs.chmodSync(fakeCode, 0o755);
+
+    const storagePath = path.join(dir, 'storage.json');
+    fs.writeFileSync(
+      storagePath,
+      JSON.stringify({
+        userDataProfiles: [
+          { location: 'aaa', name: 'navi-flotip' },
+          { location: 'bbb', name: 'DevToolsCli' },
+        ],
+      }),
+      'utf8'
+    );
+
+    const baseEnv: Record<string, string> = {
+      ...(process.env as Record<string, string>),
+      PATH: `${binDir}:${process.env.PATH ?? ''}`,
+      LIT_NX_EDITOR: 'code',
+      LIT_NX_STORAGE_PATH: storagePath,
+      LIT_NX_VSIX_PATH: vsixPath,
+      LIT_NX_PROMPT_STDIN: '1',
+      CI: '',
+    };
+
+    // 1. Pick profile 2
+    const pickOne = Bun.spawnSync(['bash', scriptPath], { stdin: Buffer.from('2\n'), env: baseEnv });
+    expect(pickOne.exitCode).toBe(0);
+    const calls1 = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+    expect(calls1).toHaveLength(1);
+    expect(calls1[0]).toMatch(/^--profile navi-flotip --install-extension .+ --force$/);
+
+    // 2. Pick All (4)
+    fs.writeFileSync(logFile, '', 'utf8');
+    const pickAll = Bun.spawnSync(['bash', scriptPath], { stdin: Buffer.from('4\n'), env: baseEnv });
+    expect(pickAll.exitCode).toBe(0);
+    const calls2 = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+    expect(calls2).toHaveLength(3);
+    expect(calls2[0]).toMatch(/^--install-extension .+ --force$/);
+    expect(calls2[1]).toMatch(/^--profile navi-flotip --install-extension .+ --force$/);
+    expect(calls2[2]).toMatch(/^--profile DevToolsCli --install-extension .+ --force$/);
+
+    // 3. Manual (5)
+    fs.writeFileSync(logFile, '', 'utf8');
+    const pickManual = Bun.spawnSync(['bash', scriptPath], {
+      stdin: Buffer.from('5\nperfil-manual\n'),
+      env: baseEnv,
+    });
+    expect(pickManual.exitCode).toBe(0);
+    const calls3 = fs.readFileSync(logFile, 'utf8').trim().split('\n');
+    expect(calls3).toHaveLength(1);
+    expect(calls3[0]).toMatch(/^--profile perfil-manual --install-extension .+ --force$/);
+
+    // 4. Cancel (q)
+    fs.writeFileSync(logFile, '', 'utf8');
+    const cancelled = Bun.spawnSync(['bash', scriptPath], { stdin: Buffer.from('q\n'), env: baseEnv });
+    expect(cancelled.exitCode).toBe(0);
+    expect(fs.readFileSync(logFile, 'utf8').trim()).toBe('');
   });
 });

@@ -51,10 +51,33 @@ Los scripts descargan automáticamente el **último GitHub Release** y, si `lit-
 curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell, sin `| iex`):**
 
 ```powershell
-irm https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | iex
+curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 -o "$env:TEMP\install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"
+```
+
+**Windows (CMD):**
+
+```cmd
+curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 -o "%TEMP%\install.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\install.ps1"
+```
+
+### Opción 3 — Solo extensión de VS Code (sin npm, con selector interactivo de perfiles)
+
+```bash
+# Linux / macOS
+curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 -o "$env:TEMP\install-vscode.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install-vscode.ps1"
+```
+
+```cmd
+:: Windows (CMD)
+curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 -o "%TEMP%\install-vscode.ps1" && powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\install-vscode.ps1"
 ```
 
 ---
@@ -190,18 +213,20 @@ lit-nx config init --in package   # guarda bajo "nx-lit" en package.json
 - **Gestión manual y perfiles de VS Code (`--profile`):**
   Si trabajas dentro de un perfil personalizado de VS Code (por ejemplo `mi-perfil`), sin `--profile` la extensión se instala en *Default* y no aparece en tu ventana actual. Pasa `--profile <nombre>` en la CLI o en los instaladores:
   ```bash
+  lit-nx vscode select-profile                     # detecta perfiles de VS Code y pregunta en cuál instalar
   lit-nx vscode status
   lit-nx vscode status --profile "mi-perfil"
   lit-nx vscode install                            # usa el .vsix embebido (con fallback a Pages)
-  lit-nx vscode install --remote                   # descarga directamente desde GitHub Pages
+  lit-nx vscode install --all-profiles             # instala en Default y todos los perfiles detectados
   lit-nx vscode install --remote --profile "mi-perfil"
   lit-nx vscode install --editor cursor --profile "mi-perfil"
   lit-nx vscode uninstall --profile "mi-perfil"
 
-  # Instaladores directos de la extensión con soporte de perfiles:
+  # Instaladores directos de la extensión (detectan editor y perfiles interactivamente):
+  curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash
   curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash -s -- --profile "mi-perfil"
-  # Windows PowerShell:
-  $env:LIT_NX_VSCODE_PROFILE="mi-perfil"; irm https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 | iex
+  # Windows PowerShell (sin | iex):
+  curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 -o "$env:TEMP\install-vscode.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install-vscode.ps1" -Profile "mi-perfil"
   ```
   También puedes generar el comando exacto para tu perfil y editor en la documentación web: [`#extension-perfil`](https://devtoolscli.github.io/lit-nx-devlayer/#extension-perfil).
 - **Funciones en el editor:**

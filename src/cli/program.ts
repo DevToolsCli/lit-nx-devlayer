@@ -27,6 +27,8 @@ import {
   ensureVsCodeExtensionInstalled,
   getVsCodeExtensionStatus,
   installVsCodeExtension,
+  listEditorProfiles,
+  selectAndInstallVsCodeExtension,
   uninstallVsCodeExtension,
 } from '../core/vscode.ts';
 import {
@@ -110,14 +112,33 @@ export function buildProgram(): Command {
     .option('--no-tui', 'Desactiva la interfaz interactiva TUI')
     .option('--no-auto-vscode', 'Omite la instalación automática de la extensión de VS Code')
     .option('--vscode-profile <name>', 'Perfil de VS Code destino para la sincronización automática')
+    .option('--install-vscode', 'Instala o actualiza la extensión VS Code empaquetada')
+    .option('--select-profile', 'Detecta perfiles de VS Code y pregunta en cuál instalar la extensión')
+    .option('--uninstall-vscode', 'Desinstala la extensión VS Code')
+    .option('--vscode-status', 'Muestra el estado de la extensión VS Code en JSON')
+    .option('--editor <cmd>', 'Editor objetivo (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--profile <name>', 'Perfil de VS Code objetivo (ej. mi-perfil)')
     .hook('preAction', async (thisCommand, actionCommand) => {
       const globalOpts = thisCommand.opts<{
         autoVscode?: boolean;
         vscodeProfile?: string;
+        profile?: string;
+        installVscode?: boolean;
+        selectProfile?: boolean;
+        uninstallVscode?: boolean;
+        vscodeStatus?: boolean;
         json?: boolean;
         tui?: boolean;
       }>();
-      if (globalOpts.autoVscode === false) return;
+      if (
+        globalOpts.autoVscode === false ||
+        globalOpts.installVscode ||
+        globalOpts.selectProfile ||
+        globalOpts.uninstallVscode ||
+        globalOpts.vscodeStatus
+      ) {
+        return;
+      }
 
       const cmdName = actionCommand.name();
       const parentName = actionCommand.parent?.name();
@@ -137,7 +158,7 @@ export function buildProgram(): Command {
 
       const res = await ensureVsCodeExtensionInstalled({
         forceLiveCheck: interactive && cmdName === 'lit-nx',
-        profile: globalOpts.vscodeProfile,
+        profile: globalOpts.profile ?? globalOpts.vscodeProfile,
       });
 
       if ((res.action === 'installed' || res.action === 'updated') && res.message) {
@@ -153,6 +174,47 @@ export function buildProgram(): Command {
       const cwd = resolveCwd(program);
       const json = resolveJson(program);
       const tui = resolveTui(program);
+      const gOpts = program.opts<{
+        installVscode?: boolean;
+        selectProfile?: boolean;
+        uninstallVscode?: boolean;
+        vscodeStatus?: boolean;
+        editor?: string;
+        profile?: string;
+        vscodeProfile?: string;
+      }>();
+      const targetProfile = gOpts.profile ?? gOpts.vscodeProfile;
+
+      if (gOpts.vscodeStatus) {
+        const st = getVsCodeExtensionStatus(gOpts.editor, targetProfile);
+        emitJson(st);
+        return;
+      }
+      if (gOpts.selectProfile) {
+        const res = await selectAndInstallVsCodeExtension({ editor: gOpts.editor });
+        if (json) {
+          emitJson(res);
+        } else if (res.cancelled) {
+          console.log(res.message);
+        } else if (res.ok) {
+          console.log(`✓ ${res.message}`);
+        } else {
+          throw new CliError(res.message, { code: 'VSIX_SELECT_FAILED', exitCode: EXIT_ERROR });
+        }
+        return;
+      }
+      if (gOpts.installVscode) {
+        const res = await installVsCodeExtension({ editor: gOpts.editor, profile: targetProfile });
+        if (json) emitJson({ ok: true, ...res });
+        else console.log(`✓ ${res.message}`);
+        return;
+      }
+      if (gOpts.uninstallVscode) {
+        const res = uninstallVsCodeExtension({ editor: gOpts.editor, profile: targetProfile });
+        if (json) emitJson({ ok: true, ...res });
+        else console.log(`✓ ${res.message}`);
+        return;
+      }
 
       if (isInteractive({ json, tui })) {
         const autoMsg = (program as Command & { _autoVsCodeMessage?: string })._autoVsCodeMessage;
@@ -1096,11 +1158,53 @@ export function buildProgram(): Command {
     .description('Instala o actualiza la extensión .vsix empaquetada (o remota desde GitHub Pages)')
     .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
     .option('--profile <name>', 'Instala la extensión en un perfil específico de VS Code (ej. mi-perfil)')
+    .option('--all-profiles', 'Instala en Default y en todos los perfiles detectados en storage.json')
+    .option('--select-profile', 'Abre el menú interactivo para elegir perfil')
     .option('--vsix <path>', 'Ruta personalizada a un archivo .vsix')
     .option('--remote', 'Descarga la última versión del .vsix directamente desde GitHub Pages')
     .option('--json', 'Salida JSON')
     .action(async (opts) => {
       const json = resolveJson(program, opts);
+      if (opts.selectProfile) {
+        const sel = await selectAndInstallVsCodeExtension({
+          editor: opts.editor,
+          vsixPath: opts.vsix,
+          remote: Boolean(opts.remote),
+        });
+        if (json) {
+          emitJson(sel);
+        } else if (sel.cancelled) {
+          console.log(sel.message);
+        } else if (sel.ok) {
+          console.log(`✓ ${sel.message}`);
+        } else {
+          throw new CliError(sel.message, { code: 'VSIX_SELECT_FAILED', exitCode: EXIT_ERROR });
+        }
+        return;
+      }
+
+      if (opts.allProfiles) {
+        const profiles = listEditorProfiles({ editor: opts.editor });
+        const targets: Array<string | undefined> = [undefined, ...profiles.map((p) => p.name)];
+        const results = [];
+        for (const p of targets) {
+          results.push(
+            await installVsCodeExtension({
+              editor: opts.editor,
+              profile: p ?? '',
+              vsixPath: opts.vsix,
+              remote: Boolean(opts.remote),
+            })
+          );
+        }
+        if (json) {
+          emitJson({ ok: true, results });
+          return;
+        }
+        for (const r of results) console.log(`✓ ${r.message}`);
+        return;
+      }
+
       const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
       const res = await installVsCodeExtension({
         editor: opts.editor,
@@ -1118,13 +1222,56 @@ export function buildProgram(): Command {
     });
 
   vscodeCmd
+    .command('select-profile')
+    .description('Detecta editores y perfiles de VS Code y abre el selector interactivo')
+    .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--vsix <path>', 'Ruta personalizada a un archivo .vsix')
+    .option('--remote', 'Descarga la última versión del .vsix directamente desde GitHub Pages')
+    .option('--json', 'Salida JSON')
+    .action(async (opts) => {
+      const json = resolveJson(program, opts);
+      const sel = await selectAndInstallVsCodeExtension({
+        editor: opts.editor,
+        vsixPath: opts.vsix,
+        remote: Boolean(opts.remote),
+      });
+      if (json) {
+        emitJson(sel);
+        return;
+      }
+      if (sel.cancelled) {
+        console.log(sel.message);
+        return;
+      }
+      if (!sel.ok) {
+        throw new CliError(sel.message, { code: 'VSIX_SELECT_FAILED', exitCode: EXIT_ERROR });
+      }
+      console.log(`✓ ${sel.message}`);
+    });
+
+  vscodeCmd
     .command('uninstall')
     .description('Desinstala la extensión de VS Code')
     .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
     .option('--profile <name>', 'Desinstala la extensión de un perfil específico de VS Code')
+    .option('--all-profiles', 'Desinstala de Default y de todos los perfiles detectados')
     .option('--json', 'Salida JSON')
     .action((opts) => {
       const json = resolveJson(program, opts);
+      if (opts.allProfiles) {
+        const profiles = listEditorProfiles({ editor: opts.editor });
+        const targets: Array<string | undefined> = [undefined, ...profiles.map((p) => p.name)];
+        const results = targets.map((p) =>
+          uninstallVsCodeExtension({ editor: opts.editor, profile: p ?? '' })
+        );
+        if (json) {
+          emitJson({ ok: true, results });
+          return;
+        }
+        for (const r of results) console.log(`✓ ${r.message}`);
+        return;
+      }
+
       const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
       const res = uninstallVsCodeExtension({ editor: opts.editor, profile });
 

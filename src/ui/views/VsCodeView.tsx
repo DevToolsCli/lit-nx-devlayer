@@ -4,8 +4,10 @@ import {
   detectAvailableEditors,
   getVsCodeExtensionStatus,
   installVsCodeExtension,
+  listEditorProfiles,
   uninstallVsCodeExtension,
   type VsCodeExtensionStatus,
+  type VsCodeProfileInfo,
 } from '../../core/vscode.ts';
 import {
   Divider,
@@ -18,7 +20,14 @@ import {
   type SelectOption,
 } from '../components.tsx';
 
-type VsCodeStep = 'menu' | 'profile-install' | 'profile-uninstall' | 'select-editor' | 'busy';
+type VsCodeStep =
+  | 'menu'
+  | 'pick-profile-install'
+  | 'pick-profile-uninstall'
+  | 'profile-install'
+  | 'profile-uninstall'
+  | 'select-editor'
+  | 'busy';
 
 export const VsCodeView: React.FC<{
   onDone: (message?: string) => void;
@@ -28,14 +37,17 @@ export const VsCodeView: React.FC<{
   const [step, setStep] = useState<VsCodeStep>('menu');
   const [selectedEditor, setSelectedEditor] = useState<string | undefined>(undefined);
   const [availableEditors, setAvailableEditors] = useState<string[]>([]);
+  const [detectedProfiles, setDetectedProfiles] = useState<VsCodeProfileInfo[]>([]);
   const [status, setStatus] = useState<VsCodeExtensionStatus | null>(null);
   const [busyLabel, setBusyLabel] = useState<string>('');
   const [notice, setNotice] = useState<string | undefined>();
 
   useEffect(() => {
     const editors = detectAvailableEditors();
+    const initialEditor = editors[0];
     setAvailableEditors(editors);
-    setStatus(getVsCodeExtensionStatus(editors[0]));
+    setStatus(getVsCodeExtensionStatus(initialEditor));
+    setDetectedProfiles(listEditorProfiles({ editor: initialEditor }));
   }, []);
 
   const currentEditor = selectedEditor ?? status?.editor ?? 'code';
@@ -43,6 +55,7 @@ export const VsCodeView: React.FC<{
   const refreshForEditor = (editorCmd: string) => {
     setSelectedEditor(editorCmd);
     setStatus(getVsCodeExtensionStatus(editorCmd));
+    setDetectedProfiles(listEditorProfiles({ editor: editorCmd }));
     setNotice(undefined);
     setStep('menu');
   };
@@ -62,8 +75,11 @@ export const VsCodeView: React.FC<{
         },
         {
           value: 'install-profile',
-          label: 'Instalar extensión en un perfil específico...',
-          hint: `vía ${currentEditor} --profile <nombre> (ej. mi-perfil)`,
+          label:
+            detectedProfiles.length > 0
+              ? `Elegir perfil de VS Code (${detectedProfiles.length} detectados + Default/Todos)...`
+              : 'Instalar extensión en un perfil específico...',
+          hint: `vía ${currentEditor} --profile <nombre>`,
         },
         ...(availableEditors.length > 1
           ? [
@@ -93,15 +109,35 @@ export const VsCodeView: React.FC<{
     setBusyLabel(
       cleanProfile
         ? `Instalando extensión en ${currentEditor} [perfil: ${cleanProfile}]...`
-        : `Instalando extensión en ${currentEditor}...`
+        : `Instalando extensión en ${currentEditor} (perfil Default)...`
     );
     setStep('busy');
     try {
       const res = await installVsCodeExtension({
         editor: currentEditor,
-        profile: cleanProfile,
+        profile: cleanProfile ?? '',
       });
       onDone(`✓ ${res.message}`);
+      exit();
+    } catch (err) {
+      setNotice(`✖ ${(err as Error).message}`);
+      setStep('menu');
+    }
+  };
+
+  const runInstallAll = async () => {
+    setNotice(undefined);
+    const targets: Array<string | undefined> = [undefined, ...detectedProfiles.map((p) => p.name)];
+    setBusyLabel(`Instalando extensión en ${targets.length} perfiles de ${currentEditor}...`);
+    setStep('busy');
+    try {
+      for (const p of targets) {
+        await installVsCodeExtension({
+          editor: currentEditor,
+          profile: p ?? '',
+        });
+      }
+      onDone(`✓ Extensión instalada en ${targets.length} perfiles de ${currentEditor}.`);
       exit();
     } catch (err) {
       setNotice(`✖ ${(err as Error).message}`);
@@ -115,7 +151,7 @@ export const VsCodeView: React.FC<{
     try {
       const res = uninstallVsCodeExtension({
         editor: currentEditor,
-        profile: cleanProfile,
+        profile: cleanProfile ?? '',
       });
       onDone(`✓ ${res.message}`);
       exit();
@@ -123,6 +159,41 @@ export const VsCodeView: React.FC<{
       setNotice(`✖ ${(err as Error).message}`);
       setStep('menu');
     }
+  };
+
+  const runUninstallAll = () => {
+    setNotice(undefined);
+    const targets: Array<string | undefined> = [undefined, ...detectedProfiles.map((p) => p.name)];
+    try {
+      for (const p of targets) {
+        uninstallVsCodeExtension({
+          editor: currentEditor,
+          profile: p ?? '',
+        });
+      }
+      onDone(`✓ Extensión desinstalada de ${targets.length} perfiles de ${currentEditor}.`);
+      exit();
+    } catch (err) {
+      setNotice(`✖ ${(err as Error).message}`);
+      setStep('menu');
+    }
+  };
+
+  const buildProfilePickerOptions = (): SelectOption<string>[] => {
+    const list: SelectOption<string>[] = [
+      { value: '__default__', label: 'Default (perfil predeterminado)' },
+      ...detectedProfiles.map((p) => ({ value: `profile:${p.name}`, label: p.name })),
+    ];
+    if (detectedProfiles.length > 0) {
+      const suffix = detectedProfiles.length === 1 ? '' : 's';
+      list.push({
+        value: '__all__',
+        label: `Todos los perfiles (Default + ${detectedProfiles.length} personalizado${suffix})`,
+      });
+    }
+    list.push({ value: '__custom__', label: 'Escribir otro nombre de perfil manualmente...' });
+    list.push({ value: '__back__', label: 'Volver' });
+    return list;
   };
 
   const handleAction = async (val: string) => {
@@ -137,7 +208,7 @@ export const VsCodeView: React.FC<{
     }
     if (val === 'install-profile') {
       setNotice(undefined);
-      setStep('profile-install');
+      setStep(detectedProfiles.length > 0 ? 'pick-profile-install' : 'profile-install');
       return;
     }
     if (val === 'uninstall') {
@@ -146,7 +217,7 @@ export const VsCodeView: React.FC<{
     }
     if (val === 'uninstall-profile') {
       setNotice(undefined);
-      setStep('profile-uninstall');
+      setStep(detectedProfiles.length > 0 ? 'pick-profile-uninstall' : 'profile-uninstall');
       return;
     }
     if (val === 'select-editor') {
@@ -173,6 +244,44 @@ export const VsCodeView: React.FC<{
             {trunc(busyLabel, cols)}
           </Text>
           <FooterBar compact hint="Espera un momento mientras el editor aplica los cambios..." />
+        </>
+      ) : step === 'pick-profile-install' ? (
+        <>
+          <Text dimColor wrap="truncate">
+            {trunc(`Perfiles detectados para ${currentEditor}:`, cols)}
+          </Text>
+          <SelectList
+            options={buildProfilePickerOptions()}
+            reservedRows={6}
+            onSelect={(val) => {
+              if (val === '__back__') setStep('menu');
+              else if (val === '__default__') void runInstall(undefined);
+              else if (val === '__all__') void runInstallAll();
+              else if (val === '__custom__') setStep('profile-install');
+              else if (val.startsWith('profile:')) void runInstall(val.slice('profile:'.length));
+            }}
+            onCancel={() => setStep('menu')}
+          />
+          <FooterBar compact hint="↑/↓ mover · Enter instalar en perfil · Esc volver" />
+        </>
+      ) : step === 'pick-profile-uninstall' ? (
+        <>
+          <Text dimColor wrap="truncate">
+            {trunc(`Desinstalar extensión de perfil (${currentEditor}):`, cols)}
+          </Text>
+          <SelectList
+            options={buildProfilePickerOptions()}
+            reservedRows={6}
+            onSelect={(val) => {
+              if (val === '__back__') setStep('menu');
+              else if (val === '__default__') runUninstall(undefined);
+              else if (val === '__all__') runUninstallAll();
+              else if (val === '__custom__') setStep('profile-uninstall');
+              else if (val.startsWith('profile:')) runUninstall(val.slice('profile:'.length));
+            }}
+            onCancel={() => setStep('menu')}
+          />
+          <FooterBar compact hint="↑/↓ mover · Enter desinstalar · Esc volver" />
         </>
       ) : step === 'profile-install' ? (
         <>

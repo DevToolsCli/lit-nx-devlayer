@@ -41,7 +41,7 @@ function parseProfileArg(argv: string[]): string | undefined {
       return val;
     }
   }
-  return process.env.LIT_NX_VSCODE_PROFILE?.trim() || undefined;
+  return process.env.LIT_NX_PROFILE?.trim() || process.env.LIT_NX_VSCODE_PROFILE?.trim() || undefined;
 }
 
 const vsCodeProfile = parseProfileArg(args);

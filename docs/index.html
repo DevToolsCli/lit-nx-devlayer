@@ -92,6 +92,14 @@
                   data-cmd="bun add -g @dev_tools_cli/lit-nx-devlayer"
                   data-note="Instala globalmente con Bun."
                 >bun</button>
+                <button
+                  class="tab-btn"
+                  role="tab"
+                  type="button"
+                  aria-selected="false"
+                  data-cmd="curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash"
+                  data-note="Instala solo la extensión VS Code (sin npm) y pregunta en qué perfil instalarla. Ver comandos Windows PowerShell/CMD en la sección Extensión."
+                >Solo extensión</button>
               </div>
               <div class="cmd-row">
                 <code><span class="cmd-prompt">$</span><span id="hero-cmd">npm install -g @dev_tools_cli/lit-nx-devlayer</span></code>
@@ -107,6 +115,7 @@
 
             <div class="hero-cta-row">
               <a class="btn btn-primary" href="#cli">Explorar comandos</a>
+              <a class="btn" href="#vscode">Instalar solo extensión</a>
               <a class="btn" href="#instalar-binario">Instalar binario vía curl / PowerShell</a>
             </div>
           </div>
@@ -339,9 +348,9 @@
                   <td><code>--from &lt;pkg&gt;</code>, <code>--include-apps</code>, <code>--json</code></td>
                 </tr>
                 <tr>
-                  <td><code>lit-nx vscode [status|install|uninstall]</code></td>
+                  <td><code>lit-nx vscode [status|install|select-profile|uninstall]</code></td>
                   <td>Gestiona la extensión <code>.vsix</code> en tu editor o perfil</td>
-                  <td><code>--profile &lt;nombre&gt;</code>, <code>--editor &lt;cmd&gt;</code>, <code>--remote</code>, <code>--vsix &lt;path&gt;</code></td>
+                  <td><code>--profile &lt;nombre&gt;</code>, <code>--all-profiles</code>, <code>--select-profile</code>, <code>--editor &lt;cmd&gt;</code></td>
                 </tr>
                 <tr>
                   <td><code>lit-nx update</code></td>
@@ -401,12 +410,136 @@
           </article>
         </div>
 
-        <div class="hero-cta-row" style="margin-top:24px;">
-          <a class="btn btn-primary" href="./lit-nx-vscode.vsix" download>Descargar lit-nx-vscode.vsix</a>
-          <button class="btn" type="button" data-copy="lit-nx vscode install --remote">
-            Copiar: lit-nx vscode install --remote
-          </button>
-          <a class="btn" href="#extension-perfil">Instalar en un perfil de VS Code ↓</a>
+        <!-- ── INSTALACIÓN DE LA EXTENSIÓN (4 TABS ESTÁNDAR) ── -->
+        <div class="profile-panel" id="extension" style="margin-top:24px;">
+          <div class="profile-panel-head">
+            <div>
+              <div class="section-kicker">devtoolscli.lit-nx-devlayer · Selector interactivo de perfiles</div>
+              <h3>Instalar la extensión de VS Code</h3>
+              <p class="profile-lead">
+                El instalador detecta automáticamente tu editor (<code>code</code>, <code>code-insiders</code>,
+                <code>cursor</code>, <code>windsurf</code>, <code>agy</code> o <code>codium</code>) y tus perfiles de VS Code
+                para preguntarte en cuál instalarla.
+              </p>
+            </div>
+            <span class="profile-badge" data-state="active">Sin npm · Pregunta el perfil</span>
+          </div>
+
+          <div class="profile-generator">
+            <div class="tab-bar" role="tablist" aria-label="Métodos de instalación de la extensión">
+              <button class="tab-btn" role="tab" type="button" data-ext-tab="only" aria-selected="true">
+                Solo extensión (sin npm)
+              </button>
+              <button class="tab-btn" role="tab" type="button" data-ext-tab="cli" aria-selected="false">
+                Vía CLI (npm)
+              </button>
+              <button class="tab-btn" role="tab" type="button" data-ext-tab="vsix" aria-selected="false">
+                Descarga .vsix
+              </button>
+              <button class="tab-btn" role="tab" type="button" data-ext-tab="editors" aria-selected="false">
+                Otros editores
+              </button>
+            </div>
+
+            <div class="profile-cmd-list" data-ext-panel="only">
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>1. Linux / macOS — detecta editor y pregunta en qué perfil instalarla</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-only-unix">curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-only-unix">Copiar</button>
+                </div>
+              </div>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>2. Windows (PowerShell, sin <code>| iex</code>) — detecta perfiles y pregunta en cuál instalarla</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">PS&gt;</span><span id="ext-only-ps">curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 -o "$env:TEMP\install-vscode.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install-vscode.ps1"</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-only-ps">Copiar</button>
+                </div>
+              </div>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>3. Windows (CMD) — mismo instalador interactivo</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">C:\&gt;</span><span id="ext-only-cmd">curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 -o "%TEMP%\install-vscode.ps1" &amp;&amp; powershell -NoProfile -ExecutionPolicy Bypass -File "%TEMP%\install-vscode.ps1"</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-only-cmd">Copiar</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="profile-cmd-list" data-ext-panel="cli" hidden>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>1. Abrir el selector interactivo de perfiles o instalar directamente</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-cli-select">lit-nx vscode select-profile</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-cli-select">Copiar</button>
+                </div>
+              </div>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>2. Comprobar estado o desinstalar</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-cli-status">lit-nx vscode status &amp;&amp; lit-nx vscode uninstall</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-cli-status">Copiar</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="profile-cmd-list" data-ext-panel="vsix" hidden>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>1. Descarga directa del paquete <code>.vsix</code> oficial</span>
+                </div>
+                <div class="hero-cta-row" style="margin-top:6px;">
+                  <a class="btn btn-primary" href="./lit-nx-vscode.vsix" download="lit-nx-vscode.vsix">Descargar lit-nx-vscode.vsix</a>
+                  <a class="btn" href="https://github.com/DevToolsCli/lit-nx-devlayer/releases/latest" target="_blank" rel="noopener noreferrer">Último GitHub Release</a>
+                </div>
+              </div>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>2. Instalar el <code>.vsix</code> desde tu terminal</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-vsix-cmd">code --install-extension lit-nx-vscode.vsix --force</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-vsix-cmd">Copiar</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="profile-cmd-list" data-ext-panel="editors" hidden>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>Elegir editor con <code>--editor</code> (<code>cursor</code>, <code>windsurf</code>, <code>agy</code>, <code>codium</code>)</span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-ed-unix">curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash -s -- --editor cursor</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-ed-unix">Copiar</button>
+                </div>
+              </div>
+              <div class="profile-cmd-block">
+                <div class="profile-cmd-meta">
+                  <span>O vía CLI con <code>--editor</code></span>
+                </div>
+                <div class="cmd-row">
+                  <code><span class="cmd-prompt">$</span><span id="ext-ed-cli">lit-nx vscode select-profile --editor cursor</span></code>
+                  <button class="copy-btn" type="button" data-copy-target="ext-ed-cli">Copiar</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p class="hero-subnote" style="margin-top:14px;">
+            Scripts directos: <a href="./install-vscode.sh"><code>install-vscode.sh</code></a> ·
+            <a href="./install-vscode.ps1"><code>install-vscode.ps1</code></a> ·
+            <a href="#extension-perfil">¿Prefieres copiar el comando directo con <code>--profile</code>? ↓</a>
+          </p>
         </div>
 
         <!-- ── INSTALACIÓN EN PERFIL DE VS CODE ── -->
@@ -583,17 +716,17 @@
                   role="tab"
                   type="button"
                   aria-selected="false"
-                  data-cmd="irm https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | iex"
-                  data-note="Instala en %LOCALAPPDATA%\lit-nx\bin\lit-nx.exe y actualiza el PATH de usuario sin permisos de administrador."
+                  data-cmd="curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 -o &quot;$env:TEMP\install.ps1&quot;; powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$env:TEMP\install.ps1&quot;"
+                  data-note="Instala en %LOCALAPPDATA%\lit-nx\bin\lit-nx.exe y actualiza el PATH de usuario sin permisos de administrador ni | iex."
                 >Windows (PowerShell)</button>
                 <button
                   class="tab-btn"
                   role="tab"
                   type="button"
                   aria-selected="false"
-                  data-cmd="curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -"
-                  data-note="Alternativa usando curl.exe nativo de Windows."
-                >Windows (curl.exe)</button>
+                  data-cmd="curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 -o &quot;%TEMP%\install.ps1&quot; &amp;&amp; powershell -NoProfile -ExecutionPolicy Bypass -File &quot;%TEMP%\install.ps1&quot;"
+                  data-note="Alternativa usando CMD y curl.exe nativo de Windows."
+                >Windows (CMD)</button>
               </div>
               <div class="cmd-row">
                 <code><span class="cmd-prompt">$</span><span id="curl-cmd">curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash</span></code>

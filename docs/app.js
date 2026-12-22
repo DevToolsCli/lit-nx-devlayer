@@ -218,31 +218,35 @@ $ lit-nx vscode install --remote --profile "mi-perfil"
   });
   selectCliTab('module');
 
+  // ── Extension 4-tab card (#extension) ─────────────────────────────────────
+  const extTabs = Array.from(document.querySelectorAll('[data-ext-tab]'));
+  const extPanels = Array.from(document.querySelectorAll('[data-ext-panel]'));
+  extTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const key = tab.getAttribute('data-ext-tab');
+      extTabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      extPanels.forEach((p) => {
+        p.hidden = p.getAttribute('data-ext-panel') !== key;
+      });
+    });
+  });
+
   // ── VS Code Profile command generator (#extension-perfil) ────────────────
   const VSIX_PAGES_URL = 'https://devtoolscli.github.io/lit-nx-devlayer/lit-nx-vscode.vsix';
   const INSTALL_VSCODE_SH_URL = 'https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh';
+  const INSTALL_VSCODE_PS1_URL = 'https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1';
   const EXAMPLE_PROFILE = 'mi-perfil';
 
-  function escapePowerShellDoubleQuoted(value) {
-    return `"${value.replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$')}"`;
+  function escapePs(value) {
+    return value.replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$');
   }
 
-  function escapeCmdProfileArg(value) {
-    if (!value) return '""';
-    const parts = value.split('%').map((seg) => {
-      if (!seg) return '';
-      const escaped = seg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
-      return `"${escaped}"`;
-    });
-    return parts.join('^%');
+  function escapeCmd(value) {
+    return value.replace(/"/g, '').replace(/%/g, '%%');
   }
 
-  function escapeBashSingleQuoted(value) {
-    return `'${value.replace(/'/g, "'\\''")}'`;
-  }
-
-  function escapeCliProfileArg(value) {
-    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`')}"`;
+  function escapeBash(value) {
+    return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
   }
 
   const profileInput = document.getElementById('profile-name-input');
@@ -265,6 +269,8 @@ $ lit-nx vscode install --remote --profile "mi-perfil"
     const isCustom = rawName.length > 0;
     const profileName = isCustom ? rawName : EXAMPLE_PROFILE;
     const editor = (profileEditorSelect ? profileEditorSelect.value : 'code') || 'code';
+    const editorFlag = editor === 'code' ? '' : ` --editor ${editor}`;
+    const psEditorFlag = editor === 'code' ? '' : ` -Editor ${editor}`;
 
     if (profileClearBtn) {
       profileClearBtn.hidden = !isCustom;
@@ -277,61 +283,60 @@ $ lit-nx vscode install --remote --profile "mi-perfil"
     }
 
     if (activeProfileTab === 'ps') {
-      const psProfile = escapePowerShellDoubleQuoted(profileName);
+      const psProfile = escapePs(profileName);
       if (profilePrimaryLabel) {
         profilePrimaryLabel.textContent =
-          '1 línea — descarga el .vsix en $env:TEMP e instala en tu perfil';
+          'Con el instalador automático install-vscode.ps1 (sin | iex)';
       }
       if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = 'PS>';
-      profilePrimaryCmd.textContent = `irm ${VSIX_PAGES_URL} -OutFile "$env:TEMP\\lit-nx-vscode.vsix"; ${editor} --profile ${psProfile} --install-extension "$env:TEMP\\lit-nx-vscode.vsix" --force`;
+      profilePrimaryCmd.textContent = `curl.exe -fsSL ${INSTALL_VSCODE_PS1_URL} -o "$env:TEMP\\install-vscode.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\\install-vscode.ps1"${psEditorFlag} -Profile "${psProfile}"`;
 
       if (profileSecondaryLabel) {
-        profileSecondaryLabel.textContent = 'Si ya descargaste lit-nx-vscode.vsix en $env:TEMP';
+        profileSecondaryLabel.textContent = 'Descargar e instalar el .vsix directamente (1 línea)';
       }
       if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = 'PS>';
-      profileSecondaryCmd.textContent = `${editor} --profile ${psProfile} --install-extension "$env:TEMP\\lit-nx-vscode.vsix" --force`;
+      profileSecondaryCmd.textContent = `curl.exe -fsSL ${VSIX_PAGES_URL} -o "$env:TEMP\\lit-nx-vscode.vsix"; ${editor} --profile "${psProfile}" --install-extension "$env:TEMP\\lit-nx-vscode.vsix" --force`;
     } else if (activeProfileTab === 'cmd') {
-      const cmdProfile = escapeCmdProfileArg(profileName);
+      const cmdProfile = escapeCmd(profileName);
       if (profilePrimaryLabel) {
         profilePrimaryLabel.textContent =
           '1 línea — descarga el .vsix en %TEMP% e instala en tu perfil';
       }
       if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = 'C:\\>';
-      profilePrimaryCmd.textContent = `curl.exe -fsSL ${VSIX_PAGES_URL} -o "%TEMP%\\lit-nx-vscode.vsix" && ${editor} --profile ${cmdProfile} --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
+      profilePrimaryCmd.textContent = `curl.exe -fsSL ${VSIX_PAGES_URL} -o "%TEMP%\\lit-nx-vscode.vsix" && ${editor} --profile "${cmdProfile}" --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
 
       if (profileSecondaryLabel) {
         profileSecondaryLabel.textContent = 'Si ya descargaste lit-nx-vscode.vsix en %TEMP%';
       }
       if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = 'C:\\>';
-      profileSecondaryCmd.textContent = `${editor} --profile ${cmdProfile} --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
+      profileSecondaryCmd.textContent = `${editor} --profile "${cmdProfile}" --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
     } else if (activeProfileTab === 'sh') {
-      const shProfile = escapeBashSingleQuoted(profileName);
+      const bashProfile = escapeBash(profileName);
       if (profilePrimaryLabel) {
-        profilePrimaryLabel.textContent =
+        profilePrimaryLabel.textContent = 'Con el instalador automático install-vscode.sh';
+      }
+      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = '$';
+      profilePrimaryCmd.textContent = `curl -fsSL ${INSTALL_VSCODE_SH_URL} | bash -s --${editorFlag} --profile "${bashProfile}"`;
+
+      if (profileSecondaryLabel) {
+        profileSecondaryLabel.textContent =
           '1 línea — descarga el .vsix en /tmp e instala en tu perfil';
       }
-      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = '$';
-      profilePrimaryCmd.textContent = `curl -fsSL ${VSIX_PAGES_URL} -o /tmp/lit-nx-vscode.vsix && ${editor} --profile ${shProfile} --install-extension /tmp/lit-nx-vscode.vsix --force`;
-
-      if (profileSecondaryLabel) {
-        profileSecondaryLabel.textContent = 'Con script instalador (install-vscode.sh)';
-      }
       if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = '$';
-      profileSecondaryCmd.textContent = `curl -fsSL ${INSTALL_VSCODE_SH_URL} | bash -s -- --editor ${editor} --profile ${shProfile}`;
+      profileSecondaryCmd.textContent = `curl -fsSL ${VSIX_PAGES_URL} -o /tmp/lit-nx-vscode.vsix && ${editor} --profile "${bashProfile}" --install-extension /tmp/lit-nx-vscode.vsix --force`;
     } else {
-      const cliProfile = escapeCliProfileArg(profileName);
-      const editorFlag = editor === 'code' ? '' : ` --editor ${editor}`;
+      const bashProfile = escapeBash(profileName);
       if (profilePrimaryLabel) {
-        profilePrimaryLabel.textContent = 'Instalar o actualizar en el perfil vía CLI lit-nx';
+        profilePrimaryLabel.textContent = 'Selector interactivo de perfiles detectados en tu equipo';
       }
       if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = '$';
-      profilePrimaryCmd.textContent = `lit-nx vscode install --remote${editorFlag} --profile ${cliProfile}`;
+      profilePrimaryCmd.textContent = `lit-nx vscode select-profile${editorFlag}`;
 
       if (profileSecondaryLabel) {
-        profileSecondaryLabel.textContent = 'Comprobar estado de la extensión en ese perfil';
+        profileSecondaryLabel.textContent = 'Instalar directamente en el perfil vía CLI lit-nx';
       }
       if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = '$';
-      profileSecondaryCmd.textContent = `lit-nx vscode status${editorFlag} --profile ${cliProfile}`;
+      profileSecondaryCmd.textContent = `lit-nx vscode install${editorFlag} --profile "${bashProfile}"`;
     }
   }
 

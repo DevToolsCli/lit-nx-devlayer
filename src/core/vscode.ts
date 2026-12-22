@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline/promises';
 import {
   EMBEDDED_VSIX_BASE64,
   EMBEDDED_VSIX_ID,
@@ -13,8 +14,26 @@ export const VSCODE_EXTENSION_ID = EMBEDDED_VSIX_ID;
 export const VSCODE_BUNDLED_VERSION = EMBEDDED_VSIX_VERSION;
 export const VSCODE_REMOTE_VSIX_URL =
   'https://devtoolscli.github.io/lit-nx-devlayer/lit-nx-vscode.vsix';
+export const VSCODE_RELEASE_VSIX_URL =
+  'https://github.com/DevToolsCli/lit-nx-devlayer/releases/latest/download/lit-nx-vscode.vsix';
 
-const CANDIDATE_EDITORS = ['code', 'code-insiders', 'cursor', 'windsurf', 'agy', 'codium'] as const;
+export const CANDIDATE_EDITORS = [
+  'code',
+  'code-insiders',
+  'cursor',
+  'windsurf',
+  'agy',
+  'codium',
+] as const;
+
+const EDITOR_CONFIG_FOLDER_MAP: Record<string, string> = {
+  code: 'Code',
+  'code-insiders': 'Code - Insiders',
+  cursor: 'Cursor',
+  windsurf: 'Windsurf',
+  agy: 'Antigravity',
+  codium: 'VSCodium',
+};
 
 export interface EditorRunResult {
   ok: boolean;
@@ -25,6 +44,19 @@ export interface EditorRunResult {
 }
 
 export type EditorRunner = (editor: string, args: string[]) => EditorRunResult;
+
+export interface VsCodeProfileInfo {
+  name: string;
+  location?: string;
+}
+
+export interface SelectProfileInstallResult {
+  ok: boolean;
+  cancelled?: boolean;
+  editor?: string;
+  results: VsCodeActionResult[];
+  message: string;
+}
 
 export interface VsCodeExtensionStatus {
   editor: string;
@@ -64,7 +96,11 @@ export interface EnsureVsCodeResult {
 }
 
 export function resolveVsCodeProfile(explicitProfile?: string): string | null {
-  const raw = explicitProfile ?? process.env.LIT_NX_VSCODE_PROFILE ?? process.env.VSCODE_PROFILE;
+  const raw =
+    explicitProfile ??
+    process.env.LIT_NX_PROFILE ??
+    process.env.LIT_NX_VSCODE_PROFILE ??
+    process.env.VSCODE_PROFILE;
   const trimmed = raw?.trim();
   return trimmed ? trimmed : null;
 }
@@ -127,7 +163,8 @@ function runEditor(editor: string, args: string[]): EditorRunResult {
   const isWin = process.platform === 'win32';
   const bin =
     isWin && !editor.endsWith('.cmd') && !editor.endsWith('.exe') ? `${editor}.cmd` : editor;
-  const useWinCmd = isWin && (bin.toLowerCase().endsWith('.cmd') || bin.toLowerCase().endsWith('.bat'));
+  const useWinCmd =
+    isWin && (bin.toLowerCase().endsWith('.cmd') || bin.toLowerCase().endsWith('.bat'));
   const res = useWinCmd
     ? spawnSync(
         process.env.ComSpec || 'cmd.exe',
@@ -166,9 +203,103 @@ export function resolveEditorCommand(
   explicitEditor?: string,
   runner: EditorRunner = runEditor
 ): string {
-  if (explicitEditor?.trim()) return explicitEditor.trim();
+  const fromArgOrEnv =
+    explicitEditor?.trim() ||
+    process.env.LIT_NX_EDITOR?.trim() ||
+    process.env.LIT_NX_VSCODE_EDITOR?.trim();
+  if (fromArgOrEnv) return fromArgOrEnv;
   const available = detectAvailableEditors(runner);
   return available[0] || 'code';
+}
+
+export function getEditorStoragePath(
+  editor: string,
+  options?: {
+    platform?: NodeJS.Platform;
+    homedir?: string;
+    env?: NodeJS.ProcessEnv;
+  }
+): string | null {
+  const env = options?.env ?? process.env;
+  if (env.LIT_NX_STORAGE_PATH) {
+    return env.LIT_NX_STORAGE_PATH;
+  }
+
+  const normalized = path
+    .basename(editor.trim())
+    .toLowerCase()
+    .replace(/\.(cmd|exe)$/i, '');
+  const folderName = EDITOR_CONFIG_FOLDER_MAP[normalized];
+  if (!folderName) return null;
+
+  const platform = options?.platform ?? process.platform;
+  const home = options?.homedir ?? os.homedir();
+
+  if (platform === 'win32') {
+    const base = env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(base, folderName, 'User', 'globalStorage', 'storage.json');
+  }
+  if (platform === 'darwin') {
+    return path.join(
+      home,
+      'Library',
+      'Application Support',
+      folderName,
+      'User',
+      'globalStorage',
+      'storage.json'
+    );
+  }
+  const base = env.XDG_CONFIG_HOME || path.join(home, '.config');
+  return path.join(base, folderName, 'User', 'globalStorage', 'storage.json');
+}
+
+export function listEditorProfiles(options?: {
+  editor?: string;
+  storagePath?: string;
+  platform?: NodeJS.Platform;
+  homedir?: string;
+  env?: NodeJS.ProcessEnv;
+  runner?: EditorRunner;
+}): VsCodeProfileInfo[] {
+  let storagePath = options?.storagePath;
+  if (!storagePath) {
+    const editor =
+      options?.editor?.trim() ||
+      resolveEditorCommand(undefined, options?.runner ?? runEditor);
+    storagePath =
+      getEditorStoragePath(editor, {
+        platform: options?.platform,
+        homedir: options?.homedir,
+        env: options?.env,
+      }) ?? undefined;
+  }
+  if (!storagePath || !fs.existsSync(storagePath)) return [];
+
+  try {
+    const parsed = JSON.parse(fs.readFileSync(storagePath, 'utf8')) as {
+      userDataProfiles?: Array<{ name?: unknown; location?: unknown }>;
+    };
+    if (!Array.isArray(parsed.userDataProfiles)) return [];
+
+    const seen = new Set<string>();
+    const profiles: VsCodeProfileInfo[] = [];
+    for (const item of parsed.userDataProfiles) {
+      if (!item || typeof item !== 'object' || typeof item.name !== 'string') continue;
+      const name = item.name.trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      profiles.push({
+        name,
+        ...(typeof item.location === 'string' && item.location.trim()
+          ? { location: item.location.trim() }
+          : {}),
+      });
+    }
+    return profiles;
+  } catch {
+    return [];
+  }
 }
 
 export function getVsCodeExtensionStatus(
@@ -213,22 +344,38 @@ export function getVsCodeExtensionStatus(
   };
 }
 
-async function downloadRemoteVsix(url: string, destPath: string, timeoutMs = 10000): Promise<void> {
+async function fetchValidVsix(url: string, destPath: string, timeoutMs = 10000): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal });
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'Cache-Control': 'no-cache' },
+    });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
     const buf = Buffer.from(await res.arrayBuffer());
-    // Basic ZIP signature check ('PK') to avoid saving HTML error pages
-    if (buf.length < 100 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
-      throw new Error('El archivo descargado desde GitHub Pages no es un .vsix válido.');
+    if (buf.length < 1024 || buf[0] !== 0x50 || buf[1] !== 0x4b) {
+      throw new Error('El archivo descargado no parece un .vsix válido.');
     }
     fs.writeFileSync(destPath, buf);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function downloadRemoteVsix(url: string, destPath: string, timeoutMs = 10000): Promise<void> {
+  const ts = Math.floor(Date.now() / 1000);
+  const cacheBusted = url.includes('?') ? `${url}&t=${ts}` : `${url}?t=${ts}`;
+  try {
+    await fetchValidVsix(cacheBusted, destPath, timeoutMs);
+  } catch (primaryErr) {
+    if (url === VSCODE_REMOTE_VSIX_URL) {
+      await fetchValidVsix(VSCODE_RELEASE_VSIX_URL, destPath, timeoutMs);
+      return;
+    }
+    throw primaryErr;
   }
 }
 
@@ -282,11 +429,10 @@ export async function installVsCodeExtension(opts: {
         ? Buffer.from(EMBEDDED_VSIX_BASE64, 'base64')
         : Buffer.alloc(0);
 
-      if (embeddedBuf.length >= 100 && embeddedBuf[0] === 0x50 && embeddedBuf[1] === 0x4b) {
+      if (embeddedBuf.length >= 1024 && embeddedBuf[0] === 0x50 && embeddedBuf[1] === 0x4b) {
         fs.writeFileSync(targetVsix, embeddedBuf);
         vsixSource = 'embedded';
       } else {
-        // Fallback to GitHub Pages if embedded VSIX is unavailable/stripped
         await downloadRemoteVsix(remoteUrl, targetVsix);
         vsixSource = 'remote';
       }
@@ -297,7 +443,6 @@ export async function installVsCodeExtension(opts: {
       buildEditorCommandArgs(['--install-extension', targetVsix, '--force'], profile)
     );
 
-    // If embedded install failed for a non-ENOENT reason, try remote Pages VSIX as fallback
     if (!res.ok && !res.enoent && vsixSource === 'embedded') {
       try {
         const fallbackPath = path.join(ensureTempDir(), 'lit-nx-vscode-fallback.vsix');
@@ -405,17 +550,21 @@ export async function ensureVsCodeExtensionInstalled(opts: {
   profile?: string;
   runner?: EditorRunner;
 } = {}): Promise<EnsureVsCodeResult> {
-  if (process.env.LIT_NX_NO_AUTO_VSCODE === '1' || process.env.CI === 'true') {
+  if (
+    process.env.LIT_NX_NO_AUTO_VSCODE === '1' ||
+    process.env.LIT_NX_NO_AUTO_VSCODE === 'true' ||
+    Boolean(process.env.CI)
+  ) {
     return { action: 'skipped' };
   }
 
   const profile = resolveVsCodeProfile(opts.profile);
   const state = readVsCodeState();
-  if (state?.optedOut) {
-    return { action: 'skipped' };
+  const sameProfile = (state?.profile ?? null) === profile;
+  if (state?.optedOut && sameProfile) {
+    return { action: 'skipped', editor: state.editor, profile };
   }
 
-  const sameProfile = (state?.profile ?? null) === profile;
   if (
     !opts.forceLiveCheck &&
     state &&
@@ -466,5 +615,197 @@ export async function ensureVsCodeExtensionInstalled(opts: {
       profile,
       message: (err as Error).message,
     };
+  }
+}
+
+export async function selectAndInstallVsCodeExtension(options?: {
+  editor?: string;
+  vsixPath?: string;
+  remote?: boolean;
+  storagePath?: string;
+  runner?: EditorRunner;
+  prompt?: (question: string) => Promise<string>;
+  output?: (line: string) => void;
+  isTTY?: boolean;
+}): Promise<SelectProfileInstallResult> {
+  const runner = options?.runner ?? runEditor;
+  const output = options?.output ?? ((line: string) => console.log(line));
+  const isTTY = options?.isTTY ?? Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+  if (!options?.prompt && !isTTY) {
+    return {
+      ok: false,
+      results: [],
+      message:
+        'La selección interactiva requiere una terminal TTY. Usa lit-nx vscode install --profile "<nombre>" en entornos no interactivos.',
+    };
+  }
+
+  let selectedEditor = options?.editor?.trim() || null;
+  let availableEditors: string[] = [];
+
+  if (!selectedEditor) {
+    availableEditors = detectAvailableEditors(runner);
+    if (availableEditors.length === 0) {
+      return {
+        ok: false,
+        results: [],
+        message: `No se detectó ningún editor compatible (${CANDIDATE_EDITORS.join(', ')}).`,
+      };
+    }
+    if (availableEditors.length === 1) {
+      selectedEditor = availableEditors[0];
+    }
+  }
+
+  const rl = options?.prompt
+    ? null
+    : readline.createInterface({ input: process.stdin, output: process.stdout });
+  const ask = options?.prompt ?? ((question: string) => rl!.question(question));
+
+  try {
+    if (!selectedEditor && availableEditors.length > 1) {
+      output('\nEditores detectados:');
+      availableEditors.forEach((ed, idx) => {
+        output(`  ${idx + 1}. ${ed}`);
+      });
+      const edAnswer = (
+        await ask(`\nSelecciona el editor [1-${availableEditors.length}] (Enter = ${availableEditors[0]}): `)
+      ).trim();
+
+      if (!edAnswer) {
+        selectedEditor = availableEditors[0];
+      } else if (/^\d+$/.test(edAnswer)) {
+        const idx = Number(edAnswer) - 1;
+        if (idx < 0 || idx >= availableEditors.length) {
+          return { ok: false, results: [], message: `Opción de editor inválida: "${edAnswer}".` };
+        }
+        selectedEditor = availableEditors[idx];
+      } else {
+        selectedEditor = edAnswer;
+      }
+    }
+
+    const editor = selectedEditor!;
+    const profiles = listEditorProfiles({
+      editor,
+      storagePath: options?.storagePath,
+      runner,
+    });
+
+    output(`\nEditor detectado: ${editor}`);
+    if (profiles.length > 0) {
+      output('Perfiles detectados:');
+    } else {
+      output('No se detectaron perfiles personalizados (puedes elegir Default o escribir uno manualmente):');
+    }
+
+    const menuItems: Array<{
+      label: string;
+      kind: 'default' | 'profile' | 'all' | 'custom';
+      profileName?: string;
+    }> = [
+      { label: 'Default (perfil predeterminado)', kind: 'default' },
+      ...profiles.map((p) => ({ label: p.name, kind: 'profile' as const, profileName: p.name })),
+    ];
+
+    if (profiles.length > 0) {
+      menuItems.push({
+        label: `Todos los perfiles (Default + ${profiles.length} personalizado${profiles.length === 1 ? '' : 's'})`,
+        kind: 'all',
+      });
+    }
+    menuItems.push({
+      label: 'Escribir otro nombre de perfil manualmente...',
+      kind: 'custom',
+    });
+
+    menuItems.forEach((item, idx) => {
+      output(`  ${idx + 1}. ${item.label}`);
+    });
+
+    const rawAnswer = (
+      await ask(`\n¿En qué perfil deseas instalar la extensión? [1-${menuItems.length}] (Enter = 1, "q" para cancelar): `)
+    ).trim();
+
+    if (/^(q|quit|cancel|salir)$/i.test(rawAnswer)) {
+      return {
+        ok: false,
+        cancelled: true,
+        editor,
+        results: [],
+        message: 'Instalación cancelada por el usuario.',
+      };
+    }
+
+    let targets: Array<string | undefined> = [];
+
+    if (!rawAnswer || /^default$/i.test(rawAnswer)) {
+      targets = [undefined];
+    } else if (/^\d+$/.test(rawAnswer)) {
+      const idx = Number(rawAnswer) - 1;
+      const chosen = menuItems[idx];
+      if (!chosen) {
+        return {
+          ok: false,
+          editor,
+          results: [],
+          message: `Opción inválida: "${rawAnswer}". Debe estar entre 1 y ${menuItems.length}.`,
+        };
+      }
+      if (chosen.kind === 'default') {
+        targets = [undefined];
+      } else if (chosen.kind === 'profile') {
+        targets = [chosen.profileName];
+      } else if (chosen.kind === 'all') {
+        targets = [undefined, ...profiles.map((p) => p.name)];
+      } else {
+        const manualName = (await ask('Escribe el nombre exacto del perfil de VS Code: ')).trim();
+        if (!manualName) {
+          return {
+            ok: false,
+            cancelled: true,
+            editor,
+            results: [],
+            message: 'No se ingresó ningún nombre de perfil. Operación cancelada.',
+          };
+        }
+        targets = [manualName];
+      }
+    } else {
+      const matched = profiles.find((p) => p.name.toLowerCase() === rawAnswer.toLowerCase());
+      targets = [matched ? matched.name : rawAnswer];
+    }
+
+    const results: VsCodeActionResult[] = [];
+    for (const targetProfile of targets) {
+      const res = await installVsCodeExtension({
+        editor,
+        profile: targetProfile ?? '',
+        vsixPath: options?.vsixPath,
+        remote: options?.remote,
+        runner,
+      });
+      results.push(res);
+    }
+
+    return {
+      ok: true,
+      editor,
+      results,
+      message:
+        results.length === 1
+          ? results[0].message
+          : `Extensión instalada en ${results.length} perfiles de ${editor}.`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      editor: selectedEditor ?? undefined,
+      results: [],
+      message: (err as Error).message,
+    };
+  } finally {
+    rl?.close();
   }
 }
