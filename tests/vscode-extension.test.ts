@@ -5,9 +5,15 @@ import path from 'node:path';
 import { resolveWorkspaceContext } from '../src/core/config.ts';
 import { scaffoldModule, scaffoldProject } from '../src/core/scaffold.ts';
 import {
+  buildEditorCommandArgs,
   ensureVsCodeExtensionInstalled,
+  getVsCodeExtensionStatus,
+  installVsCodeExtension,
+  resolveVsCodeProfile,
+  uninstallVsCodeExtension,
   VSCODE_BUNDLED_VERSION,
   VSCODE_EXTENSION_ID,
+  type EditorRunner,
 } from '../src/core/vscode.ts';
 import {
   buildWindowsCmdInvocation,
@@ -352,5 +358,131 @@ describe('Windows CLI runner quoting & VSIX icon packaging', () => {
 
     const vsixBuf = fs.readFileSync(path.join(repoRoot, 'docs', 'lit-nx-vscode.vsix'));
     expect(vsixBuf.includes(Buffer.from('extension/media/icon.png'))).toBe(true);
+  });
+});
+
+describe('VS Code --profile propagation across CLI core & installer scripts', () => {
+  test('buildEditorCommandArgs prepends --profile only when non-empty', () => {
+    expect(buildEditorCommandArgs(['--list-extensions', '--show-versions'], 'mi-perfil')).toEqual([
+      '--profile',
+      'mi-perfil',
+      '--list-extensions',
+      '--show-versions',
+    ]);
+    expect(buildEditorCommandArgs(['--install-extension', '/tmp/a.vsix', '--force'], '  Trabajo Web  ')).toEqual([
+      '--profile',
+      'Trabajo Web',
+      '--install-extension',
+      '/tmp/a.vsix',
+      '--force',
+    ]);
+    expect(buildEditorCommandArgs(['--uninstall-extension', VSCODE_EXTENSION_ID], '   ')).toEqual([
+      '--uninstall-extension',
+      VSCODE_EXTENSION_ID,
+    ]);
+    expect(buildEditorCommandArgs(['--list-extensions'], null)).toEqual(['--list-extensions']);
+  });
+
+  test('propagates --profile to --list-extensions, --install-extension, --uninstall-extension, and auto-install', async () => {
+    const dir = createTempDir();
+    const stateFile = path.join(dir, 'vscode-state.json');
+    const prevStateEnv = process.env.LIT_NX_VSCODE_STATE_PATH;
+    const prevProfileEnv = process.env.LIT_NX_VSCODE_PROFILE;
+    const prevDisableEnv = process.env.LIT_NX_NO_AUTO_VSCODE;
+
+    const calls: Array<{ editor: string; args: string[] }> = [];
+    const fakeRunner: EditorRunner = (editor, args) => {
+      calls.push({ editor, args });
+      if (args.includes('--list-extensions')) {
+        return {
+          ok: true,
+          enoent: false,
+          stdout: `${VSCODE_EXTENSION_ID}@0.4.0\n`,
+          stderr: '',
+          exitCode: 0,
+        };
+      }
+      return { ok: true, enoent: false, stdout: 'ok', stderr: '', exitCode: 0 };
+    };
+
+    try {
+      process.env.LIT_NX_VSCODE_STATE_PATH = stateFile;
+      delete process.env.LIT_NX_NO_AUTO_VSCODE;
+      delete process.env.LIT_NX_VSCODE_PROFILE;
+
+      // 1. status with explicit profile
+      const st = getVsCodeExtensionStatus('code-insiders', 'mi-perfil', fakeRunner);
+      expect(st.editor).toBe('code-insiders');
+      expect(st.profile).toBe('mi-perfil');
+      expect(st.installed).toBe(true);
+      expect(calls.at(-1)).toEqual({
+        editor: 'code-insiders',
+        args: ['--profile', 'mi-perfil', '--list-extensions', '--show-versions'],
+      });
+
+      // 2. install with explicit profile
+      const installRes = await installVsCodeExtension({
+        editor: 'code',
+        profile: 'Trabajo Web',
+        runner: fakeRunner,
+      });
+      expect(installRes.profile).toBe('Trabajo Web');
+      expect(installRes.message).toContain('[perfil: Trabajo Web]');
+      const installCall = calls.at(-1)!;
+      expect(installCall.editor).toBe('code');
+      expect(installCall.args.slice(0, 3)).toEqual(['--profile', 'Trabajo Web', '--install-extension']);
+      expect(installCall.args.at(-1)).toBe('--force');
+
+      // 3. uninstall with explicit profile
+      const uninstallRes = uninstallVsCodeExtension({
+        editor: 'cursor',
+        profile: 'mi-perfil',
+        runner: fakeRunner,
+      });
+      expect(uninstallRes.profile).toBe('mi-perfil');
+      expect(calls.at(-1)).toEqual({
+        editor: 'cursor',
+        args: ['--profile', 'mi-perfil', '--uninstall-extension', VSCODE_EXTENSION_ID],
+      });
+
+      // 4. ensureVsCodeExtensionInstalled propagates LIT_NX_VSCODE_PROFILE env var
+      fs.rmSync(stateFile, { force: true });
+      process.env.LIT_NX_VSCODE_PROFILE = 'Perfil Env';
+      expect(resolveVsCodeProfile()).toBe('Perfil Env');
+      const ensureRes = await ensureVsCodeExtensionInstalled({
+        editor: 'code',
+        forceLiveCheck: true,
+        runner: fakeRunner,
+      });
+      expect(ensureRes.action).toBe('updated');
+      expect(ensureRes.profile).toBe('Perfil Env');
+      const lastTwo = calls.slice(-2);
+      expect(lastTwo[0]).toEqual({
+        editor: 'code',
+        args: ['--profile', 'Perfil Env', '--list-extensions', '--show-versions'],
+      });
+      expect(lastTwo[1].args.slice(0, 3)).toEqual([
+        '--profile',
+        'Perfil Env',
+        '--install-extension',
+      ]);
+    } finally {
+      if (prevStateEnv === undefined) delete process.env.LIT_NX_VSCODE_STATE_PATH;
+      else process.env.LIT_NX_VSCODE_STATE_PATH = prevStateEnv;
+      if (prevProfileEnv === undefined) delete process.env.LIT_NX_VSCODE_PROFILE;
+      else process.env.LIT_NX_VSCODE_PROFILE = prevProfileEnv;
+      if (prevDisableEnv === undefined) delete process.env.LIT_NX_NO_AUTO_VSCODE;
+      else process.env.LIT_NX_NO_AUTO_VSCODE = prevDisableEnv;
+    }
+  });
+
+  test('PowerShell installers alias -Profile to $EditorProfile to avoid $PROFILE collision', () => {
+    const repoRoot = path.resolve(import.meta.dir, '..');
+    for (const rel of ['docs/install.ps1', 'docs/install-vscode.ps1']) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      expect(content).toContain("[Alias('Profile')]");
+      expect(content).toContain('[string]$EditorProfile');
+      expect(content).not.toMatch(/\$Profile\b/);
+    }
   });
 });

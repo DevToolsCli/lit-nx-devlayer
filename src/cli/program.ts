@@ -109,8 +109,14 @@ export function buildProgram(): Command {
     .option('--json', 'Salida estructurada en JSON (sin TUI)')
     .option('--no-tui', 'Desactiva la interfaz interactiva TUI')
     .option('--no-auto-vscode', 'Omite la instalación automática de la extensión de VS Code')
+    .option('--vscode-profile <name>', 'Perfil de VS Code destino para la sincronización automática')
     .hook('preAction', async (thisCommand, actionCommand) => {
-      const globalOpts = thisCommand.opts<{ autoVscode?: boolean; json?: boolean; tui?: boolean }>();
+      const globalOpts = thisCommand.opts<{
+        autoVscode?: boolean;
+        vscodeProfile?: string;
+        json?: boolean;
+        tui?: boolean;
+      }>();
       if (globalOpts.autoVscode === false) return;
 
       const cmdName = actionCommand.name();
@@ -131,6 +137,7 @@ export function buildProgram(): Command {
 
       const res = await ensureVsCodeExtensionInstalled({
         forceLiveCheck: interactive && cmdName === 'lit-nx',
+        profile: globalOpts.vscodeProfile,
       });
 
       if ((res.action === 'installed' || res.action === 'updated') && res.message) {
@@ -1026,22 +1033,26 @@ export function buildProgram(): Command {
   const vscodeCmd = program
     .command('vscode')
     .description('Instala, actualiza o consulta la extensión de VS Code (.vsix)')
-    .action(async () => {
-      const json = resolveJson(program);
+    .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--profile <name>', 'Perfil de VS Code destino (ej. mi-perfil)')
+    .action(async (opts) => {
+      const json = resolveJson(program, opts);
       const tui = resolveTui(program);
+      const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
 
-      if (isInteractive({ json, tui })) {
+      if (!opts.editor && !profile && isInteractive({ json, tui })) {
         const msg = await runVsCodeView();
         if (msg) console.log(msg);
         return;
       }
 
-      const st = getVsCodeExtensionStatus();
+      const st = getVsCodeExtensionStatus(opts.editor, profile);
       if (json) {
         emitJson({ ok: true, status: st });
         return;
       }
       console.log(`Editor: ${st.editor} (${st.editorAvailable ? 'disponible' : 'no encontrado'})`);
+      if (st.profile) console.log(`Perfil: ${st.profile}`);
       console.log(
         `Extensión: ${st.extensionId} · empaquetada v${st.bundledVersion} · ${
           st.installed ? `instalada v${st.installedVersion}` : 'no instalada'
@@ -1052,11 +1063,13 @@ export function buildProgram(): Command {
   vscodeCmd
     .command('status')
     .description('Comprueba si la extensión de VS Code está instalada o desactualizada')
-    .option('--editor <cmd>', 'Comando del editor (code, cursor, windsurf, agy, codium)')
+    .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--profile <name>', 'Perfil de VS Code a consultar (ej. mi-perfil)')
     .option('--json', 'Salida JSON')
     .action((opts) => {
       const json = resolveJson(program, opts);
-      const st = getVsCodeExtensionStatus(opts.editor);
+      const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
+      const st = getVsCodeExtensionStatus(opts.editor, profile);
 
       if (json) {
         emitJson({ ok: true, status: st });
@@ -1064,6 +1077,7 @@ export function buildProgram(): Command {
       }
 
       console.log(`Editor: ${st.editor} (${st.editorAvailable ? 'disponible' : 'no encontrado'})`);
+      if (st.profile) console.log(`Perfil: ${st.profile}`);
       console.log(`Extensión: ${st.extensionId}`);
       console.log(`Versión en lit-nx: v${st.bundledVersion}`);
       console.log(
@@ -1080,14 +1094,17 @@ export function buildProgram(): Command {
   vscodeCmd
     .command('install')
     .description('Instala o actualiza la extensión .vsix empaquetada (o remota desde GitHub Pages)')
-    .option('--editor <cmd>', 'Comando del editor (code, cursor, windsurf, agy, codium)')
+    .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--profile <name>', 'Instala la extensión en un perfil específico de VS Code (ej. mi-perfil)')
     .option('--vsix <path>', 'Ruta personalizada a un archivo .vsix')
     .option('--remote', 'Descarga la última versión del .vsix directamente desde GitHub Pages')
     .option('--json', 'Salida JSON')
     .action(async (opts) => {
       const json = resolveJson(program, opts);
+      const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
       const res = await installVsCodeExtension({
         editor: opts.editor,
+        profile,
         vsixPath: opts.vsix,
         remote: Boolean(opts.remote),
       });
@@ -1103,11 +1120,13 @@ export function buildProgram(): Command {
   vscodeCmd
     .command('uninstall')
     .description('Desinstala la extensión de VS Code')
-    .option('--editor <cmd>', 'Comando del editor (code, cursor, windsurf, agy, codium)')
+    .option('--editor <cmd>', 'Comando del editor (code, code-insiders, cursor, windsurf, agy, codium)')
+    .option('--profile <name>', 'Desinstala la extensión de un perfil específico de VS Code')
     .option('--json', 'Salida JSON')
     .action((opts) => {
       const json = resolveJson(program, opts);
-      const res = uninstallVsCodeExtension({ editor: opts.editor });
+      const profile = opts.profile ?? program.opts<{ vscodeProfile?: string }>().vscodeProfile;
+      const res = uninstallVsCodeExtension({ editor: opts.editor, profile });
 
       if (json) {
         emitJson({ ok: true, ...res });
@@ -1202,6 +1221,7 @@ export function buildProgram(): Command {
         currentVersion,
         methodOverride: method as 'auto' | 'binary' | 'npm' | 'bun',
         force: Boolean(opts.force),
+        vscodeProfile: program.opts<{ vscodeProfile?: string }>().vscodeProfile,
       });
 
       if (json) {

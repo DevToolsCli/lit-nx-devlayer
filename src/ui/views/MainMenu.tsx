@@ -140,7 +140,7 @@ export const MainMenu: React.FC<{
     {
       value: 'vscode',
       label: 'Extensión VS Code',
-      hint: 'Instalar o actualizar extensión .vsix (autocompletado, grafo, menú)',
+      hint: 'Instalar o actualizar .vsix (perfil Default o perfil específico)',
     },
     {
       value: 'config',

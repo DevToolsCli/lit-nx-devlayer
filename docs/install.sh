@@ -5,6 +5,7 @@
 # Uso:
 #   curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash
 #   curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash -s -- --force
+#   curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash -s -- --profile "mi-perfil"
 #   curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.sh | bash -s -- --uninstall
 
 set -euo pipefail
@@ -13,6 +14,7 @@ REPO_SLUG="DevToolsCli/lit-nx-devlayer"
 ASSET_NAME="lit-nx"
 INSTALL_DIR="${LIT_NX_INSTALL_DIR:-$HOME/.local/bin}"
 FORCE="${LIT_NX_FORCE:-0}"
+PROFILE_NAME="${LIT_NX_VSCODE_PROFILE:-${VSCODE_PROFILE:-}}"
 ADD_PATH=1
 UNINSTALL=0
 
@@ -21,11 +23,12 @@ usage() {
 Instalador y actualizador oficial de lit-nx (Linux / WSL)
 
 Opciones:
-  -f, --force       Reinstalar incluso si ya tienes la ultima version
-  -d, --dir <path>  Directorio de instalacion (por defecto: ~/.local/bin)
-      --no-path     No modifica ~/.bashrc ni ~/.zshrc para agregar el PATH
-      --uninstall   Elimina el binario instalado de lit-nx
-  -h, --help        Muestra esta ayuda
+  -f, --force             Reinstalar incluso si ya tienes la ultima version
+  -d, --dir <path>        Directorio de instalacion (por defecto: ~/.local/bin)
+      --profile <nombre>  Perfil de VS Code destino para sincronizar la extension
+      --no-path           No modifica ~/.bashrc ni ~/.zshrc para agregar el PATH
+      --uninstall         Elimina el binario instalado de lit-nx
+  -h, --help              Muestra esta ayuda
 EOF
 }
 
@@ -35,6 +38,13 @@ while [[ $# -gt 0 ]]; do
     -d|--dir)
       [[ $# -ge 2 ]] || { echo "Error: --dir requiere una ruta." >&2; exit 2; }
       INSTALL_DIR="$2"; shift 2 ;;
+    --profile)
+      [[ $# -ge 2 ]] || { echo "Error: --profile requiere el nombre del perfil." >&2; exit 2; }
+      PROFILE_NAME="$2"; shift 2 ;;
+    --profile=*)
+      PROFILE_NAME="${1#*=}"
+      [[ -n "$PROFILE_NAME" ]] || { echo "Error: --profile= requiere el nombre del perfil." >&2; exit 2; }
+      shift ;;
     --no-path) ADD_PATH=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -177,7 +187,11 @@ else
 fi
 
 # Si hay VS Code/Cursor disponible, instalar o actualizar la extension automaticamente
-"$BIN_DEST" vscode install >/dev/null 2>&1 && echo "✓ Extension de VS Code sincronizada." || true
+VSCODE_ARGS=(vscode install)
+if [[ -n "$PROFILE_NAME" ]]; then
+  VSCODE_ARGS+=(--profile "$PROFILE_NAME")
+fi
+"$BIN_DEST" "${VSCODE_ARGS[@]}" >/dev/null 2>&1 && echo "✓ Extension de VS Code sincronizada${PROFILE_NAME:+ (perfil: $PROFILE_NAME)}." || true
 
 ensure_shell_setup
 echo "→ Listo. Prueba ejecutando: lit-nx"

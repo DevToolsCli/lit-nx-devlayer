@@ -14,11 +14,22 @@ export const VSCODE_BUNDLED_VERSION = EMBEDDED_VSIX_VERSION;
 export const VSCODE_REMOTE_VSIX_URL =
   'https://devtoolscli.github.io/lit-nx-devlayer/lit-nx-vscode.vsix';
 
-const CANDIDATE_EDITORS = ['code', 'cursor', 'windsurf', 'agy', 'codium'] as const;
+const CANDIDATE_EDITORS = ['code', 'code-insiders', 'cursor', 'windsurf', 'agy', 'codium'] as const;
+
+export interface EditorRunResult {
+  ok: boolean;
+  enoent: boolean;
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+}
+
+export type EditorRunner = (editor: string, args: string[]) => EditorRunResult;
 
 export interface VsCodeExtensionStatus {
   editor: string;
   editorAvailable: boolean;
+  profile: string | null;
   extensionId: string;
   bundledVersion: string;
   installed: boolean;
@@ -28,6 +39,7 @@ export interface VsCodeExtensionStatus {
 
 export interface VsCodeActionResult {
   editor: string;
+  profile: string | null;
   extensionId: string;
   bundledVersion: string;
   vsixSource: 'custom' | 'embedded' | 'remote';
@@ -37,6 +49,7 @@ export interface VsCodeActionResult {
 
 export interface VsCodeAutoState {
   editor: string;
+  profile?: string;
   extensionId: string;
   installedVersion?: string;
   optedOut?: boolean;
@@ -46,7 +59,19 @@ export interface VsCodeAutoState {
 export interface EnsureVsCodeResult {
   action: 'installed' | 'updated' | 'already-installed' | 'skipped' | 'failed';
   editor?: string;
+  profile?: string | null;
   message?: string;
+}
+
+export function resolveVsCodeProfile(explicitProfile?: string): string | null {
+  const raw = explicitProfile ?? process.env.LIT_NX_VSCODE_PROFILE ?? process.env.VSCODE_PROFILE;
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function buildEditorCommandArgs(args: string[], profile?: string | null): string[] {
+  const cleanProfile = profile?.trim();
+  return cleanProfile ? ['--profile', cleanProfile, ...args] : [...args];
 }
 
 export function getVsCodeStatePath(): string {
@@ -98,13 +123,7 @@ function quoteWindowsCmdArg(arg: string): string {
   return parts.join('^%');
 }
 
-function runEditor(editor: string, args: string[]): {
-  ok: boolean;
-  enoent: boolean;
-  stdout: string;
-  stderr: string;
-  exitCode: number;
-} {
+function runEditor(editor: string, args: string[]): EditorRunResult {
   const isWin = process.platform === 'win32';
   const bin =
     isWin && !editor.endsWith('.cmd') && !editor.endsWith('.exe') ? `${editor}.cmd` : editor;
@@ -134,28 +153,37 @@ function runEditor(editor: string, args: string[]): {
   };
 }
 
-export function detectAvailableEditors(): string[] {
+export function detectAvailableEditors(runner: EditorRunner = runEditor): string[] {
   const found: string[] = [];
   for (const cmd of CANDIDATE_EDITORS) {
-    const res = runEditor(cmd, ['--version']);
+    const res = runner(cmd, ['--version']);
     if (res.ok) found.push(cmd);
   }
   return found;
 }
 
-export function resolveEditorCommand(explicitEditor?: string): string {
+export function resolveEditorCommand(
+  explicitEditor?: string,
+  runner: EditorRunner = runEditor
+): string {
   if (explicitEditor?.trim()) return explicitEditor.trim();
-  const available = detectAvailableEditors();
+  const available = detectAvailableEditors(runner);
   return available[0] || 'code';
 }
 
-export function getVsCodeExtensionStatus(explicitEditor?: string): VsCodeExtensionStatus {
-  const editor = resolveEditorCommand(explicitEditor);
-  const res = runEditor(editor, ['--list-extensions', '--show-versions']);
+export function getVsCodeExtensionStatus(
+  explicitEditor?: string,
+  explicitProfile?: string,
+  runner: EditorRunner = runEditor
+): VsCodeExtensionStatus {
+  const editor = resolveEditorCommand(explicitEditor, runner);
+  const profile = resolveVsCodeProfile(explicitProfile);
+  const res = runner(editor, buildEditorCommandArgs(['--list-extensions', '--show-versions'], profile));
   if (res.enoent || !res.ok) {
     return {
       editor,
       editorAvailable: false,
+      profile,
       extensionId: VSCODE_EXTENSION_ID,
       bundledVersion: VSCODE_BUNDLED_VERSION,
       installed: false,
@@ -176,6 +204,7 @@ export function getVsCodeExtensionStatus(explicitEditor?: string): VsCodeExtensi
   return {
     editor,
     editorAvailable: true,
+    profile,
     extensionId: VSCODE_EXTENSION_ID,
     bundledVersion: VSCODE_BUNDLED_VERSION,
     installed,
@@ -205,11 +234,15 @@ async function downloadRemoteVsix(url: string, destPath: string, timeoutMs = 100
 
 export async function installVsCodeExtension(opts: {
   editor?: string;
+  profile?: string;
   vsixPath?: string;
   remote?: boolean;
   remoteUrl?: string;
+  runner?: EditorRunner;
 } = {}): Promise<VsCodeActionResult> {
-  const editor = resolveEditorCommand(opts.editor);
+  const runner = opts.runner ?? runEditor;
+  const editor = resolveEditorCommand(opts.editor, runner);
+  const profile = resolveVsCodeProfile(opts.profile);
   const remoteUrl = opts.remoteUrl?.trim() || VSCODE_REMOTE_VSIX_URL;
   let targetVsix: string;
   let tempDir: string | null = null;
@@ -259,14 +292,20 @@ export async function installVsCodeExtension(opts: {
       }
     }
 
-    let res = runEditor(editor, ['--install-extension', targetVsix, '--force']);
+    let res = runner(
+      editor,
+      buildEditorCommandArgs(['--install-extension', targetVsix, '--force'], profile)
+    );
 
     // If embedded install failed for a non-ENOENT reason, try remote Pages VSIX as fallback
     if (!res.ok && !res.enoent && vsixSource === 'embedded') {
       try {
         const fallbackPath = path.join(ensureTempDir(), 'lit-nx-vscode-fallback.vsix');
         await downloadRemoteVsix(remoteUrl, fallbackPath);
-        const retry = runEditor(editor, ['--install-extension', fallbackPath, '--force']);
+        const retry = runner(
+          editor,
+          buildEditorCommandArgs(['--install-extension', fallbackPath, '--force'], profile)
+        );
         if (retry.ok) {
           res = retry;
           vsixSource = 'remote';
@@ -291,18 +330,21 @@ export async function installVsCodeExtension(opts: {
 
     writeVsCodeState({
       editor,
+      profile: profile ?? undefined,
       extensionId: VSCODE_EXTENSION_ID,
       installedVersion: VSCODE_BUNDLED_VERSION,
       optedOut: false,
       updatedAt: new Date().toISOString(),
     });
 
+    const profileNote = profile ? ` [perfil: ${profile}]` : '';
     return {
       editor,
+      profile,
       extensionId: VSCODE_EXTENSION_ID,
       bundledVersion: VSCODE_BUNDLED_VERSION,
       vsixSource,
-      message: `Extensión ${VSCODE_EXTENSION_ID}@${VSCODE_BUNDLED_VERSION} instalada/actualizada en ${editor} (${vsixSource}).`,
+      message: `Extensión ${VSCODE_EXTENSION_ID}@${VSCODE_BUNDLED_VERSION} instalada/actualizada en ${editor}${profileNote} (${vsixSource}).`,
       output: res.stdout,
     };
   } finally {
@@ -312,9 +354,18 @@ export async function installVsCodeExtension(opts: {
   }
 }
 
-export function uninstallVsCodeExtension(opts: { editor?: string } = {}): VsCodeActionResult {
-  const editor = resolveEditorCommand(opts.editor);
-  const res = runEditor(editor, ['--uninstall-extension', VSCODE_EXTENSION_ID]);
+export function uninstallVsCodeExtension(opts: {
+  editor?: string;
+  profile?: string;
+  runner?: EditorRunner;
+} = {}): VsCodeActionResult {
+  const runner = opts.runner ?? runEditor;
+  const editor = resolveEditorCommand(opts.editor, runner);
+  const profile = resolveVsCodeProfile(opts.profile);
+  const res = runner(
+    editor,
+    buildEditorCommandArgs(['--uninstall-extension', VSCODE_EXTENSION_ID], profile)
+  );
   if (res.enoent) {
     throw new CliError(`No se encontró el ejecutable "${editor}" en tu PATH.`, {
       code: 'EDITOR_NOT_FOUND',
@@ -330,17 +381,20 @@ export function uninstallVsCodeExtension(opts: { editor?: string } = {}): VsCode
 
   writeVsCodeState({
     editor,
+    profile: profile ?? undefined,
     extensionId: VSCODE_EXTENSION_ID,
     optedOut: true,
     updatedAt: new Date().toISOString(),
   });
 
+  const profileNote = profile ? ` [perfil: ${profile}]` : '';
   return {
     editor,
+    profile,
     extensionId: VSCODE_EXTENSION_ID,
     bundledVersion: VSCODE_BUNDLED_VERSION,
     vsixSource: 'embedded',
-    message: `Extensión ${VSCODE_EXTENSION_ID} desinstalada de ${editor}.`,
+    message: `Extensión ${VSCODE_EXTENSION_ID} desinstalada de ${editor}${profileNote}.`,
     output: res.stdout,
   };
 }
@@ -348,55 +402,68 @@ export function uninstallVsCodeExtension(opts: { editor?: string } = {}): VsCode
 export async function ensureVsCodeExtensionInstalled(opts: {
   forceLiveCheck?: boolean;
   editor?: string;
+  profile?: string;
+  runner?: EditorRunner;
 } = {}): Promise<EnsureVsCodeResult> {
   if (process.env.LIT_NX_NO_AUTO_VSCODE === '1' || process.env.CI === 'true') {
     return { action: 'skipped' };
   }
 
+  const profile = resolveVsCodeProfile(opts.profile);
   const state = readVsCodeState();
   if (state?.optedOut) {
     return { action: 'skipped' };
   }
 
+  const sameProfile = (state?.profile ?? null) === profile;
   if (
     !opts.forceLiveCheck &&
     state &&
+    sameProfile &&
     state.extensionId === VSCODE_EXTENSION_ID &&
     state.installedVersion === VSCODE_BUNDLED_VERSION
   ) {
-    return { action: 'already-installed', editor: state.editor };
+    return { action: 'already-installed', editor: state.editor, profile };
   }
 
-  const status = getVsCodeExtensionStatus(opts.editor);
+  const status = getVsCodeExtensionStatus(opts.editor, profile ?? undefined, opts.runner);
   if (!status.editorAvailable) {
-    return { action: 'skipped', editor: status.editor };
+    return { action: 'skipped', editor: status.editor, profile };
   }
 
   if (status.installed && !status.updateAvailable) {
     writeVsCodeState({
       editor: status.editor,
+      profile: profile ?? undefined,
       extensionId: VSCODE_EXTENSION_ID,
       installedVersion: status.installedVersion ?? VSCODE_BUNDLED_VERSION,
       optedOut: false,
       updatedAt: new Date().toISOString(),
     });
-    return { action: 'already-installed', editor: status.editor };
+    return { action: 'already-installed', editor: status.editor, profile };
   }
 
   try {
     const wasInstalled = status.installed;
-    await installVsCodeExtension({ editor: status.editor });
+    await installVsCodeExtension({
+      editor: status.editor,
+      profile: profile ?? undefined,
+      runner: opts.runner,
+    });
+    const profileNote = profile ? ` [perfil: ${profile}]` : '';
     return {
       action: wasInstalled ? 'updated' : 'installed',
       editor: status.editor,
+      profile,
       message: wasInstalled
-        ? `Extensión VS Code actualizada a v${VSCODE_BUNDLED_VERSION} en ${status.editor}.`
-        : `Extensión VS Code v${VSCODE_BUNDLED_VERSION} instalada automáticamente en ${status.editor}.`,
+        ? `Extensión VS Code actualizada a v${VSCODE_BUNDLED_VERSION} en ${status.editor}${profileNote}.`
+        : `Extensión VS Code v${VSCODE_BUNDLED_VERSION} instalada automáticamente en ${status.editor}${profileNote}.`,
     };
   } catch (err) {
     return {
       action: 'failed',
       editor: status.editor,
+      profile,
       message: (err as Error).message,
     };
   }

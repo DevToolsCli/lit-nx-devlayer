@@ -796,12 +796,242 @@ h2 {
   }
 }
 
+.note-sep {
+  margin: 0 6px;
+  color: var(--fg-muted);
+}
+
+/* ── CLI Quick Reference Table ── */
+.cli-ref-wrap {
+  margin-top: 32px;
+}
+
+.cli-ref-title {
+  margin: 0 0 12px;
+  font-size: 0.975rem;
+  font-weight: 600;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.cli-ref-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  text-align: left;
+}
+
+.cli-ref-table th,
+.cli-ref-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.cli-ref-table thead th {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+}
+
+.cli-ref-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.cli-ref-table td {
+  color: var(--fg-secondary);
+}
+
+.cli-ref-table td:first-child {
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.cli-ref-table code {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+/* ── VS Code Profile Interactive Generator (#extension-perfil) ── */
+.profile-panel {
+  margin-top: 32px;
+  padding: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  scroll-margin-top: 84px;
+}
+
+.profile-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.profile-panel h3 {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.profile-lead {
+  margin: 0;
+  max-width: 72ch;
+  font-size: 0.9rem;
+  color: var(--fg-secondary);
+}
+
+.profile-lead code {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+
+.profile-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 500;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--fg-secondary);
+}
+
+.profile-badge[data-state="active"] {
+  border-color: var(--ok);
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+
+.profile-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(200px, 0.9fr);
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-field label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.profile-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.profile-field input,
+.profile-field select {
+  width: 100%;
+  min-block-size: 38px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  transition: border-color 140ms var(--ease);
+}
+
+.profile-field input:focus,
+.profile-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.profile-clear-btn {
+  flex-shrink: 0;
+  min-block-size: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--fg-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.profile-clear-btn:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.profile-generator {
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--code-bg);
+}
+
+.profile-generator .tab-bar {
+  flex-wrap: wrap;
+}
+
+.profile-cmd-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.profile-cmd-block + .profile-cmd-block {
+  border-top: 1px solid var(--code-border);
+}
+
+.profile-cmd-meta {
+  padding: 9px 16px 0;
+  font-size: 0.76rem;
+  font-family: var(--font-sans);
+  color: #94a3b8;
+  background: var(--code-bg);
+}
+
+.profile-cmd-block .cmd-row {
+  padding-top: 8px;
+}
+
 @media (max-width: 680px) {
   .nav {
     display: none;
   }
   .cards-4 {
     grid-template-columns: 1fr;
+  }
+  .profile-controls {
+    grid-template-columns: 1fr;
+  }
+  .profile-panel {
+    padding: 18px;
   }
   .hero-overlay {
     padding: 40px 0 48px;

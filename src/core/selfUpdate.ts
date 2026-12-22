@@ -355,9 +355,11 @@ function runWindowsSafeSync(
   });
 }
 
-function syncVsCodeWithUpdatedBinary(binCmd: string): boolean {
+function syncVsCodeWithUpdatedBinary(binCmd: string, profile?: string): boolean {
   try {
-    const res = runWindowsSafeSync(binCmd, ['vscode', 'install', '--json'], { timeout: 20000 });
+    const cleanProfile = profile?.trim() || process.env.LIT_NX_VSCODE_PROFILE?.trim();
+    const args = ['vscode', 'install', ...(cleanProfile ? ['--profile', cleanProfile] : []), '--json'];
+    const res = runWindowsSafeSync(binCmd, args, { timeout: 20000 });
     return res.status === 0;
   } catch {
     return false;
@@ -368,6 +370,7 @@ export async function performSelfUpdate(opts: {
   currentVersion: string;
   methodOverride?: 'auto' | 'binary' | 'npm' | 'bun';
   force?: boolean;
+  vscodeProfile?: string;
 }): Promise<SelfUpdateResult> {
   const check = await checkForUpdates({
     currentVersion: opts.currentVersion,
@@ -455,7 +458,7 @@ export async function performSelfUpdate(opts: {
       });
     }
 
-    const vscodeSynced = syncVsCodeWithUpdatedBinary(targetBin);
+    const vscodeSynced = syncVsCodeWithUpdatedBinary(targetBin, opts.vscodeProfile);
     writeCachedCheck(check.latestVersion);
 
     return {
@@ -489,7 +492,7 @@ export async function performSelfUpdate(opts: {
     );
   }
 
-  const vscodeSynced = syncVsCodeWithUpdatedBinary('lit-nx');
+  const vscodeSynced = syncVsCodeWithUpdatedBinary('lit-nx', opts.vscodeProfile);
   writeCachedCheck(check.latestVersion);
 
   return {

@@ -2,7 +2,7 @@
   "name": "lit-nx-devlayer",
   "displayName": "Lit Nx DevLayer",
   "description": "Smart @scope/@lit cross-package and local same-package Lit component autocomplete with guided Lit parameter/event bindings, sidebar exposure manager, module rename, tsconfig/mode diagnostics, visual workspace dependency graph, and folder-aware component triplet generator backed by lit-nx CLI.",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "publisher": "devtoolscli",
   "icon": "media/icon.png",
   "license": "MIT",

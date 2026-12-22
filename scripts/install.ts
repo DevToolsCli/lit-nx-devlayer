@@ -21,6 +21,31 @@ const dir = targetDir();
 const dest = path.join(dir, binName);
 const args = process.argv.slice(2);
 
+function parseProfileArg(argv: string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--profile') {
+      const next = argv[i + 1];
+      if (!next || next.startsWith('--')) {
+        console.error('Error: --profile requiere el nombre del perfil de VS Code.');
+        process.exit(2);
+      }
+      return next.trim() || undefined;
+    }
+    if (token.startsWith('--profile=')) {
+      const val = token.slice('--profile='.length).trim();
+      if (!val) {
+        console.error('Error: --profile= requiere el nombre del perfil de VS Code.');
+        process.exit(2);
+      }
+      return val;
+    }
+  }
+  return process.env.LIT_NX_VSCODE_PROFILE?.trim() || undefined;
+}
+
+const vsCodeProfile = parseProfileArg(args);
+
 if (args.includes('--uninstall')) {
   if (fs.existsSync(dest)) {
     fs.unlinkSync(dest);
@@ -44,11 +69,15 @@ if (!isWin) {
 }
 console.log(`Binario instalado en: ${dest}`);
 
-const vsRes = await ensureVsCodeExtensionInstalled({ forceLiveCheck: true });
+const vsRes = await ensureVsCodeExtensionInstalled({
+  forceLiveCheck: true,
+  profile: vsCodeProfile,
+});
 if (vsRes.action === 'installed' || vsRes.action === 'updated') {
   console.log(`✓ ${vsRes.message}`);
 } else if (vsRes.action === 'already-installed') {
-  console.log(`✓ Extensión de VS Code ya instalada en ${vsRes.editor}.`);
+  const profileNote = vsRes.profile ? ` [perfil: ${vsRes.profile}]` : '';
+  console.log(`✓ Extensión de VS Code ya instalada en ${vsRes.editor}${profileNote}.`);
 }
 
 const pathEnv = (process.env.PATH || '').split(path.delimiter).map((p) => path.resolve(p || '.'));

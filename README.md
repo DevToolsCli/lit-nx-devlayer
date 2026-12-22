@@ -186,15 +186,24 @@ lit-nx config init --in package   # guarda bajo "nx-lit" en package.json
 
 `lit-nx` incluye la extensión **`devtoolscli.lit-nx-devlayer`** precompilada (embebida en la CLI y también publicada en `https://devtoolscli.github.io/lit-nx-devlayer/lit-nx-vscode.vsix` como respaldo remoto):
 
-- **Instalación automática:** al ejecutar `lit-nx`, si detecta `code` (o `cursor`, `windsurf`, `agy`, `codium`) y la extensión no está instalada o hay una nueva versión, la instala automáticamente (puedes omitirlo con `--no-auto-vscode` o `LIT_NX_NO_AUTO_VSCODE=1`).
-- **Gestión manual:**
+- **Instalación automática:** al ejecutar `lit-nx`, si detecta `code` (o `code-insiders`, `cursor`, `windsurf`, `agy`, `codium`) y la extensión no está instalada o hay una nueva versión, la instala automáticamente (puedes omitirlo con `--no-auto-vscode` o `LIT_NX_NO_AUTO_VSCODE=1`, o definir un perfil con `--vscode-profile <nombre>` o `LIT_NX_VSCODE_PROFILE`).
+- **Gestión manual y perfiles de VS Code (`--profile`):**
+  Si trabajas dentro de un perfil personalizado de VS Code (por ejemplo `mi-perfil`), sin `--profile` la extensión se instala en *Default* y no aparece en tu ventana actual. Pasa `--profile <nombre>` en la CLI o en los instaladores:
   ```bash
   lit-nx vscode status
-  lit-nx vscode install                 # usa el .vsix embebido (con fallback a Pages)
-  lit-nx vscode install --remote        # descarga directamente desde GitHub Pages
-  lit-nx vscode install --editor cursor
-  lit-nx vscode uninstall
+  lit-nx vscode status --profile "mi-perfil"
+  lit-nx vscode install                            # usa el .vsix embebido (con fallback a Pages)
+  lit-nx vscode install --remote                   # descarga directamente desde GitHub Pages
+  lit-nx vscode install --remote --profile "mi-perfil"
+  lit-nx vscode install --editor cursor --profile "mi-perfil"
+  lit-nx vscode uninstall --profile "mi-perfil"
+
+  # Instaladores directos de la extensión con soporte de perfiles:
+  curl -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh | bash -s -- --profile "mi-perfil"
+  # Windows PowerShell:
+  $env:LIT_NX_VSCODE_PROFILE="mi-perfil"; irm https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.ps1 | iex
   ```
+  También puedes generar el comando exacto para tu perfil y editor en la documentación web: [`#extension-perfil`](https://devtoolscli.github.io/lit-nx-devlayer/#extension-perfil).
 - **Funciones en el editor:**
   1. **Autocompletado contextual de componentes Lit (locales del mismo paquete + `@<scope>` / `@lit` entre paquetes + guía de parámetros):**
      - **Componentes locales del mismo paquete:** dentro de `lit.html\`...\``, escribir parte del nombre (estilo HTML natural) o `<` sugiere exclusivamente los componentes del mismo módulo (privados o públicos), inserta `<tag></tag>` y agrega automáticamente el `import "./..."` relativo sin duplicarlo ni tocar `package.json`.

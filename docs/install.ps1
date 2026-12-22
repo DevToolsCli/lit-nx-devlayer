@@ -9,13 +9,16 @@
 #   curl.exe -fsSL https://devtoolscli.github.io/lit-nx-devlayer/install.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 #
 # Opciones por variables de entorno (al usar "| iex"):
-#   $env:LIT_NX_FORCE="1"      # Reinstalar aunque ya este en la ultima version
-#   $env:LIT_NX_UNINSTALL="1"  # Desinstalar lit-nx y limpiar PATH de usuario
+#   $env:LIT_NX_FORCE="1"                # Reinstalar aunque ya este en la ultima version
+#   $env:LIT_NX_UNINSTALL="1"            # Desinstalar lit-nx y limpiar PATH de usuario
+#   $env:LIT_NX_VSCODE_PROFILE="mi-perfil" # Perfil de VS Code destino para sincronizar la extension
 
 param(
     [switch]$Force,
     [switch]$Uninstall,
-    [string]$InstallDir = ""
+    [string]$InstallDir = "",
+    [Alias('Profile')]
+    [string]$EditorProfile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +34,13 @@ $AssetName = "lit-nx.exe"
 
 if (-not $Force -and ($env:LIT_NX_FORCE -eq "1" -or $env:LIT_NX_FORCE -eq "true")) { $Force = $true }
 if (-not $Uninstall -and ($env:LIT_NX_UNINSTALL -eq "1" -or $env:LIT_NX_UNINSTALL -eq "true")) { $Uninstall = $true }
+if ([string]::IsNullOrWhiteSpace($EditorProfile)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:LIT_NX_VSCODE_PROFILE)) {
+        $EditorProfile = $env:LIT_NX_VSCODE_PROFILE.Trim()
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:VSCODE_PROFILE)) {
+        $EditorProfile = $env:VSCODE_PROFILE.Trim()
+    }
+}
 
 if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     if (-not [string]::IsNullOrWhiteSpace($env:LIT_NX_INSTALL_DIR)) {
@@ -204,9 +214,14 @@ if ($Mode -eq "update") {
 }
 
 try {
-    & $BinDest vscode install *> $null
+    $vsArgs = @("vscode", "install")
+    if (-not [string]::IsNullOrWhiteSpace($EditorProfile)) {
+        $vsArgs += @("--profile", $EditorProfile)
+    }
+    & $BinDest @vsArgs *> $null
     if ($LASTEXITCODE -eq 0) {
-        Write-Host "✓ Extension de VS Code sincronizada." -ForegroundColor Green
+        $profileMsg = if (-not [string]::IsNullOrWhiteSpace($EditorProfile)) { " (perfil: $EditorProfile)" } else { "" }
+        Write-Host "✓ Extension de VS Code sincronizada$profileMsg." -ForegroundColor Green
     }
 } catch {
     # VS Code opcional

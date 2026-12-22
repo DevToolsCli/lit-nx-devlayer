@@ -166,17 +166,18 @@ $ lit-nx skills install ui-design-basics lit-component-triplet
 ✓ Skill "lit-component-triplet" instalada en .agents/skills/lit-component-triplet`,
     },
     vscode: {
-      title: 'lit-nx vscode · Extensión .vsix (local o Pages)',
-      cmd: 'lit-nx vscode install --remote',
-      output: `$ lit-nx vscode status
+      title: 'lit-nx vscode · Extensión .vsix (local, Pages y perfiles)',
+      cmd: 'lit-nx vscode install --remote --profile "mi-perfil"',
+      output: `$ lit-nx vscode status --profile "mi-perfil"
 Editor: code (disponible)
+Perfil: mi-perfil
 Extensión: devtoolscli.lit-nx-devlayer
-Versión en lit-nx: v0.4.1
-Estado: instalada v0.4.1 (al día)
+Versión en lit-nx: v0.4.4
+Estado: instalada v0.4.4 (al día)
 
-# Si deseas descargar el .vsix directo desde GitHub Pages:
-$ lit-nx vscode install --remote
-✓ Extensión devtoolscli.lit-nx-devlayer@0.4.1 instalada/actualizada en code (remote).`,
+# Instalar desde GitHub Pages en un perfil específico de VS Code:
+$ lit-nx vscode install --remote --profile "mi-perfil"
+✓ Extensión devtoolscli.lit-nx-devlayer@0.4.4 instalada/actualizada en code [perfil: mi-perfil] (remote).`,
     },
     info: {
       title: 'lit-nx info · Inspección JSON para scripts y agentes',
@@ -216,6 +217,146 @@ $ lit-nx vscode install --remote
     tab.addEventListener('click', () => selectCliTab(tab.getAttribute('data-cli-tab')));
   });
   selectCliTab('module');
+
+  // ── VS Code Profile command generator (#extension-perfil) ────────────────
+  const VSIX_PAGES_URL = 'https://devtoolscli.github.io/lit-nx-devlayer/lit-nx-vscode.vsix';
+  const INSTALL_VSCODE_SH_URL = 'https://devtoolscli.github.io/lit-nx-devlayer/install-vscode.sh';
+  const EXAMPLE_PROFILE = 'mi-perfil';
+
+  function escapePowerShellDoubleQuoted(value) {
+    return `"${value.replace(/`/g, '``').replace(/"/g, '`"').replace(/\$/g, '`$')}"`;
+  }
+
+  function escapeCmdProfileArg(value) {
+    if (!value) return '""';
+    const parts = value.split('%').map((seg) => {
+      if (!seg) return '';
+      const escaped = seg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+      return `"${escaped}"`;
+    });
+    return parts.join('^%');
+  }
+
+  function escapeBashSingleQuoted(value) {
+    return `'${value.replace(/'/g, "'\\''")}'`;
+  }
+
+  function escapeCliProfileArg(value) {
+    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`')}"`;
+  }
+
+  const profileInput = document.getElementById('profile-name-input');
+  const profileClearBtn = document.getElementById('profile-clear-btn');
+  const profileBadge = document.getElementById('profile-status-badge');
+  const profileEditorSelect = document.getElementById('profile-editor-select');
+  const profileTabs = Array.from(document.querySelectorAll('[data-profile-tab]'));
+  const profilePrimaryLabel = document.getElementById('profile-primary-label');
+  const profilePrimaryPrompt = document.getElementById('profile-primary-prompt');
+  const profilePrimaryCmd = document.getElementById('profile-primary-cmd');
+  const profileSecondaryLabel = document.getElementById('profile-secondary-label');
+  const profileSecondaryPrompt = document.getElementById('profile-secondary-prompt');
+  const profileSecondaryCmd = document.getElementById('profile-secondary-cmd');
+
+  let activeProfileTab = 'ps';
+
+  function renderProfileCommands() {
+    if (!profilePrimaryCmd || !profileSecondaryCmd) return;
+    const rawName = (profileInput ? profileInput.value : '').trim();
+    const isCustom = rawName.length > 0;
+    const profileName = isCustom ? rawName : EXAMPLE_PROFILE;
+    const editor = (profileEditorSelect ? profileEditorSelect.value : 'code') || 'code';
+
+    if (profileClearBtn) {
+      profileClearBtn.hidden = !isCustom;
+    }
+    if (profileBadge) {
+      profileBadge.textContent = isCustom
+        ? `Perfil: ${profileName}`
+        : `Ejemplo: ${EXAMPLE_PROFILE}`;
+      profileBadge.setAttribute('data-state', isCustom ? 'active' : 'example');
+    }
+
+    if (activeProfileTab === 'ps') {
+      const psProfile = escapePowerShellDoubleQuoted(profileName);
+      if (profilePrimaryLabel) {
+        profilePrimaryLabel.textContent =
+          '1 línea — descarga el .vsix en $env:TEMP e instala en tu perfil';
+      }
+      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = 'PS>';
+      profilePrimaryCmd.textContent = `irm ${VSIX_PAGES_URL} -OutFile "$env:TEMP\\lit-nx-vscode.vsix"; ${editor} --profile ${psProfile} --install-extension "$env:TEMP\\lit-nx-vscode.vsix" --force`;
+
+      if (profileSecondaryLabel) {
+        profileSecondaryLabel.textContent = 'Si ya descargaste lit-nx-vscode.vsix en $env:TEMP';
+      }
+      if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = 'PS>';
+      profileSecondaryCmd.textContent = `${editor} --profile ${psProfile} --install-extension "$env:TEMP\\lit-nx-vscode.vsix" --force`;
+    } else if (activeProfileTab === 'cmd') {
+      const cmdProfile = escapeCmdProfileArg(profileName);
+      if (profilePrimaryLabel) {
+        profilePrimaryLabel.textContent =
+          '1 línea — descarga el .vsix en %TEMP% e instala en tu perfil';
+      }
+      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = 'C:\\>';
+      profilePrimaryCmd.textContent = `curl.exe -fsSL ${VSIX_PAGES_URL} -o "%TEMP%\\lit-nx-vscode.vsix" && ${editor} --profile ${cmdProfile} --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
+
+      if (profileSecondaryLabel) {
+        profileSecondaryLabel.textContent = 'Si ya descargaste lit-nx-vscode.vsix en %TEMP%';
+      }
+      if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = 'C:\\>';
+      profileSecondaryCmd.textContent = `${editor} --profile ${cmdProfile} --install-extension "%TEMP%\\lit-nx-vscode.vsix" --force`;
+    } else if (activeProfileTab === 'sh') {
+      const shProfile = escapeBashSingleQuoted(profileName);
+      if (profilePrimaryLabel) {
+        profilePrimaryLabel.textContent =
+          '1 línea — descarga el .vsix en /tmp e instala en tu perfil';
+      }
+      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = '$';
+      profilePrimaryCmd.textContent = `curl -fsSL ${VSIX_PAGES_URL} -o /tmp/lit-nx-vscode.vsix && ${editor} --profile ${shProfile} --install-extension /tmp/lit-nx-vscode.vsix --force`;
+
+      if (profileSecondaryLabel) {
+        profileSecondaryLabel.textContent = 'Con script instalador (install-vscode.sh)';
+      }
+      if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = '$';
+      profileSecondaryCmd.textContent = `curl -fsSL ${INSTALL_VSCODE_SH_URL} | bash -s -- --editor ${editor} --profile ${shProfile}`;
+    } else {
+      const cliProfile = escapeCliProfileArg(profileName);
+      const editorFlag = editor === 'code' ? '' : ` --editor ${editor}`;
+      if (profilePrimaryLabel) {
+        profilePrimaryLabel.textContent = 'Instalar o actualizar en el perfil vía CLI lit-nx';
+      }
+      if (profilePrimaryPrompt) profilePrimaryPrompt.textContent = '$';
+      profilePrimaryCmd.textContent = `lit-nx vscode install --remote${editorFlag} --profile ${cliProfile}`;
+
+      if (profileSecondaryLabel) {
+        profileSecondaryLabel.textContent = 'Comprobar estado de la extensión en ese perfil';
+      }
+      if (profileSecondaryPrompt) profileSecondaryPrompt.textContent = '$';
+      profileSecondaryCmd.textContent = `lit-nx vscode status${editorFlag} --profile ${cliProfile}`;
+    }
+  }
+
+  profileTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeProfileTab = tab.getAttribute('data-profile-tab') || 'ps';
+      profileTabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+      renderProfileCommands();
+    });
+  });
+
+  if (profileInput) {
+    profileInput.addEventListener('input', renderProfileCommands);
+  }
+  if (profileEditorSelect) {
+    profileEditorSelect.addEventListener('change', renderProfileCommands);
+  }
+  if (profileClearBtn && profileInput) {
+    profileClearBtn.addEventListener('click', () => {
+      profileInput.value = '';
+      profileInput.focus();
+      renderProfileCommands();
+    });
+  }
+  renderProfileCommands();
 
   // ── Live GitHub release badge ─────────────────────────────────────────────
   const releaseBadge = document.getElementById('release-badge');
