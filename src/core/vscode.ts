@@ -83,6 +83,21 @@ function writeVsCodeState(state: VsCodeAutoState): void {
   }
 }
 
+function quoteWindowsCmdArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  if (/^[a-zA-Z0-9_./:@\\+-]+$/.test(arg)) {
+    return arg;
+  }
+  const parts = arg.split('%').map((segment) => {
+    if (segment.length === 0) return '';
+    const escaped = segment
+      .replace(/(\\*)"/g, '$1$1\\"')
+      .replace(/(\\+)$/, '$1$1');
+    return `"${escaped}"`;
+  });
+  return parts.join('^%');
+}
+
 function runEditor(editor: string, args: string[]): {
   ok: boolean;
   enoent: boolean;
@@ -93,10 +108,21 @@ function runEditor(editor: string, args: string[]): {
   const isWin = process.platform === 'win32';
   const bin =
     isWin && !editor.endsWith('.cmd') && !editor.endsWith('.exe') ? `${editor}.cmd` : editor;
-  const res = spawnSync(bin, args, {
-    encoding: 'utf8',
-    shell: isWin,
-  });
+  const useWinCmd = isWin && (bin.toLowerCase().endsWith('.cmd') || bin.toLowerCase().endsWith('.bat'));
+  const res = useWinCmd
+    ? spawnSync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `"${[quoteWindowsCmdArg(bin), ...args.map(quoteWindowsCmdArg)].join(' ')}"`],
+        {
+          encoding: 'utf8',
+          shell: false,
+          windowsVerbatimArguments: true,
+        }
+      )
+    : spawnSync(bin, args, {
+        encoding: 'utf8',
+        shell: false,
+      });
 
   const errCode = (res.error as NodeJS.ErrnoException | undefined)?.code;
   return {

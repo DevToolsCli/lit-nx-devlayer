@@ -144,16 +144,75 @@ export interface CliRenameModuleResult {
   };
 }
 
+export function needsWindowsCmdShell(
+  command: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (platform !== 'win32') return false;
+  const lower = command.trim().toLowerCase();
+  return lower.endsWith('.cmd') || lower.endsWith('.bat') || lower === 'npx';
+}
+
+export function quoteWindowsCmdArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  if (/^[a-zA-Z0-9_./:@\\+-]+$/.test(arg)) {
+    return arg;
+  }
+  const parts = arg.split('%').map((segment) => {
+    if (segment.length === 0) return '';
+    const escaped = segment
+      .replace(/(\\*)"/g, '$1$1\\"')
+      .replace(/(\\+)$/, '$1$1');
+    return `"${escaped}"`;
+  });
+  return parts.join('^%');
+}
+
+export function buildWindowsCmdInvocation(
+  command: string,
+  args: string[],
+  comspec = process.env.ComSpec || 'cmd.exe'
+): { command: string; args: string[]; windowsVerbatimArguments: boolean } {
+  const commandLine = [quoteWindowsCmdArg(command), ...args.map((a) => quoteWindowsCmdArg(a))].join(
+    ' '
+  );
+  return {
+    command: comspec,
+    args: ['/d', '/s', '/c', `"${commandLine}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
+function findExecutableInWindowsPath(
+  names: string[],
+  pathEnv = process.env.PATH || process.env.Path || ''
+): string | null {
+  const dirs = pathEnv
+    .split(';')
+    .map((d) => d.trim().replace(/^"+|"+$/g, ''))
+    .filter(Boolean);
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveLitNxCommand(
   configuredPath: string,
-  workspaceRoot: string | null
+  workspaceRoot: string | null,
+  platform: NodeJS.Platform = process.platform
 ): { command: string; prefixArgs: string[] } {
   const trimmed = configuredPath.trim();
   if (trimmed) {
     return { command: trimmed, prefixArgs: [] };
   }
 
-  const isWin = process.platform === 'win32';
+  const isWin = platform === 'win32';
   const binName = isWin ? 'lit-nx.exe' : 'lit-nx';
 
   if (workspaceRoot) {
@@ -181,6 +240,22 @@ export function resolveLitNxCommand(
     return { command: standardBin, prefixArgs: [] };
   }
 
+  if (isWin) {
+    const fromPath = findExecutableInWindowsPath(['lit-nx.exe', 'lit-nx.cmd', 'lit-nx.bat']);
+    if (fromPath) {
+      return { command: fromPath, prefixArgs: [] };
+    }
+
+    const appDataNpmCmd = path.join(
+      process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+      'npm',
+      'lit-nx.cmd'
+    );
+    if (fs.existsSync(appDataNpmCmd)) {
+      return { command: appDataNpmCmd, prefixArgs: [] };
+    }
+  }
+
   return { command: 'lit-nx', prefixArgs: [] };
 }
 
@@ -196,9 +271,15 @@ async function executeLitNxJson<T>(opts: {
 
   const runOnce = (cmd: string, cmdArgs: string[]) =>
     new Promise<{ code: number; stdout: string; stderr: string; enoent?: boolean }>((resolve) => {
-      const child = spawn(cmd, cmdArgs, {
+      const useWinCmd = needsWindowsCmdShell(cmd);
+      const invocation = useWinCmd
+        ? buildWindowsCmdInvocation(cmd, cmdArgs)
+        : { command: cmd, args: cmdArgs, windowsVerbatimArguments: false };
+
+      const child = spawn(invocation.command, invocation.args, {
         cwd: opts.workspaceRoot ?? opts.fallbackCwd,
-        shell: isWin && (cmd.endsWith('.cmd') || cmd === 'npx'),
+        shell: false,
+        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, LIT_NX_NO_AUTO_VSCODE: '1' },
       });

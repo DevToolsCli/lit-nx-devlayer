@@ -9,6 +9,12 @@ import {
   VSCODE_BUNDLED_VERSION,
   VSCODE_EXTENSION_ID,
 } from '../src/core/vscode.ts';
+import {
+  buildWindowsCmdInvocation,
+  needsWindowsCmdShell,
+  quoteWindowsCmdArg,
+  resolveLitNxCommand,
+} from '../vscode-extension/src/cliRunner.ts';
 import { addDependencyToPackageJson } from '../vscode-extension/src/dependencyLinker.ts';
 import {
   classifyExplorerTarget,
@@ -274,5 +280,77 @@ describe('CLI auto-install VS Code extension guardrails', () => {
       if (prevDisableEnv === undefined) delete process.env.LIT_NX_NO_AUTO_VSCODE;
       else process.env.LIT_NX_NO_AUTO_VSCODE = prevDisableEnv;
     }
+  });
+});
+
+describe('Windows CLI runner quoting & VSIX icon packaging', () => {
+  test('detects when Windows cmd.exe wrapper is required', () => {
+    expect(needsWindowsCmdShell('lit-nx.cmd', 'win32')).toBe(true);
+    expect(needsWindowsCmdShell('C:\\Users\\Juan Perez\\proj\\node_modules\\.bin\\lit-nx.cmd', 'win32')).toBe(true);
+    expect(needsWindowsCmdShell('npx.cmd', 'win32')).toBe(true);
+    expect(needsWindowsCmdShell('npx', 'win32')).toBe(true);
+    expect(needsWindowsCmdShell('script.BAT', 'win32')).toBe(true);
+    expect(needsWindowsCmdShell('C:\\Users\\Juan Perez\\AppData\\Local\\lit-nx\\bin\\lit-nx.exe', 'win32')).toBe(false);
+    expect(needsWindowsCmdShell('lit-nx.cmd', 'linux')).toBe(false);
+  });
+
+  test('quotes Windows arguments with spaces, trailing backslashes, quotes, and percent signs', () => {
+    expect(quoteWindowsCmdArg('component')).toBe('component');
+    expect(quoteWindowsCmdArg('--dir')).toBe('--dir');
+    expect(quoteWindowsCmdArg('')).toBe('""');
+    expect(
+      quoteWindowsCmdArg('C:\\Users\\Juan Perez\\mi proyecto\\packages\\page-login\\src')
+    ).toBe('"C:\\Users\\Juan Perez\\mi proyecto\\packages\\page-login\\src"');
+    expect(quoteWindowsCmdArg('C:\\Users\\Juan Perez\\')).toBe('"C:\\Users\\Juan Perez\\\\"');
+    expect(quoteWindowsCmdArg('Pantalla de acceso (v1 & v2)')).toBe(
+      '"Pantalla de acceso (v1 & v2)"'
+    );
+    expect(quoteWindowsCmdArg('%TEMP%')).toBe('^%"TEMP"^%');
+    expect(quoteWindowsCmdArg('100% listo')).toBe('"100"^%" listo"');
+  });
+
+  test('builds verbatim cmd.exe /d /s /c invocation preserving spaced paths and descriptions', () => {
+    const cmd = 'C:\\Users\\Juan Perez\\mi app\\node_modules\\.bin\\lit-nx.cmd';
+    const args = [
+      'component',
+      'ui-card',
+      '--dir',
+      'C:\\Users\\Juan Perez\\mi app\\packages\\page-login\\src',
+      '--json',
+    ];
+    const inv = buildWindowsCmdInvocation(cmd, args, 'C:\\Windows\\System32\\cmd.exe');
+
+    expect(inv.command).toBe('C:\\Windows\\System32\\cmd.exe');
+    expect(inv.windowsVerbatimArguments).toBe(true);
+    expect(inv.args.slice(0, 3)).toEqual(['/d', '/s', '/c']);
+    expect(inv.args[3]).toBe(
+      '""C:\\Users\\Juan Perez\\mi app\\node_modules\\.bin\\lit-nx.cmd" component ui-card --dir "C:\\Users\\Juan Perez\\mi app\\packages\\page-login\\src" --json"'
+    );
+  });
+
+  test('resolves local Windows .cmd shim inside workspace node_modules/.bin', () => {
+    const dir = createTempDir();
+    const binDir = path.join(dir, 'node_modules', '.bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const localCmd = path.join(binDir, 'lit-nx.cmd');
+    fs.writeFileSync(localCmd, '@echo off\r\n', 'utf8');
+
+    const resolved = resolveLitNxCommand('', dir, 'win32');
+    expect(resolved).toEqual({ command: localCmd, prefixArgs: [] });
+  });
+
+  test('declares valid PNG extension icon and bundles it into the VSIX archive', () => {
+    const repoRoot = path.resolve(import.meta.dir, '..');
+    const extPkg = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'vscode-extension', 'package.json'), 'utf8')
+    ) as { icon?: string; version: string };
+    expect(extPkg.icon).toBe('media/icon.png');
+
+    const iconBuf = fs.readFileSync(path.join(repoRoot, 'vscode-extension', 'media', 'icon.png'));
+    // Valid PNG signature: 89 50 4E 47 0D 0A 1A 0A
+    expect(Array.from(iconBuf.subarray(0, 8))).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    const vsixBuf = fs.readFileSync(path.join(repoRoot, 'docs', 'lit-nx-vscode.vsix'));
+    expect(vsixBuf.includes(Buffer.from('extension/media/icon.png'))).toBe(true);
   });
 });

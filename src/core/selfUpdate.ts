@@ -316,15 +316,48 @@ async function downloadBinaryRelease(targetVersion: string, destTmpPath: string)
   }
 }
 
+function runWindowsSafeSync(
+  bin: string,
+  args: string[],
+  opts: { timeout?: number } = {}
+) {
+  const isWin = process.platform === 'win32';
+  const lower = bin.trim().toLowerCase();
+  const needsCmd =
+    isWin && (lower.endsWith('.cmd') || lower.endsWith('.bat') || !lower.endsWith('.exe'));
+  if (!needsCmd) {
+    return spawnSync(bin, args, {
+      encoding: 'utf8',
+      shell: false,
+      stdio: 'pipe',
+      timeout: opts.timeout,
+    });
+  }
+  const quoteArg = (arg: string): string => {
+    if (arg.length === 0) return '""';
+    if (/^[a-zA-Z0-9_./:@\\+-]+$/.test(arg)) return arg;
+    return arg
+      .split('%')
+      .map((seg) =>
+        seg.length === 0
+          ? ''
+          : `"${seg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+      )
+      .join('^%');
+  };
+  const cmdLine = [quoteArg(bin), ...args.map(quoteArg)].join(' ');
+  return spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${cmdLine}"`], {
+    encoding: 'utf8',
+    shell: false,
+    windowsVerbatimArguments: true,
+    stdio: 'pipe',
+    timeout: opts.timeout,
+  });
+}
+
 function syncVsCodeWithUpdatedBinary(binCmd: string): boolean {
   try {
-    const isWin = process.platform === 'win32';
-    const res = spawnSync(binCmd, ['vscode', 'install', '--json'], {
-      encoding: 'utf8',
-      shell: isWin && !binCmd.endsWith('.exe'),
-      stdio: 'pipe',
-      timeout: 20000,
-    });
+    const res = runWindowsSafeSync(binCmd, ['vscode', 'install', '--json'], { timeout: 20000 });
     return res.status === 0;
   } catch {
     return false;
@@ -447,11 +480,7 @@ export async function performSelfUpdate(opts: {
       ? ['add', '-g', `${PACKAGE_NAME}@latest`]
       : ['install', '-g', `${PACKAGE_NAME}@latest`];
 
-  const res = spawnSync(pmBin, pmArgs, {
-    encoding: 'utf8',
-    shell: isWin && method === 'npm',
-    stdio: 'pipe',
-  });
+  const res = runWindowsSafeSync(pmBin, pmArgs);
 
   if (res.status !== 0) {
     throw new CliError(

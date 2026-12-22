@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { buildWindowsCmdInvocation, needsWindowsCmdShell } from './cliRunner.ts';
 
 export interface AddDependencyResult {
   changed: boolean;
@@ -279,14 +280,18 @@ export function runWorkspaceInstall(
   if (existing) return existing;
 
   const isWin = process.platform === 'win32';
-  const bin = isWin ? `${pm}.cmd` : pm;
+  const bin = isWin ? (pm === 'bun' ? 'bun.exe' : `${pm}.cmd`) : pm;
   const args = ['install'];
   const command = `${pm} ${args.join(' ')}`;
 
   const promise = new Promise<InstallRunResult>((resolve) => {
-    const child = spawn(bin, args, {
+    const invocation = needsWindowsCmdShell(bin)
+      ? buildWindowsCmdInvocation(bin, args)
+      : { command: bin, args, windowsVerbatimArguments: false };
+    const child = spawn(invocation.command, invocation.args, {
       cwd: workspaceRoot,
-      shell: isWin,
+      shell: false,
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 

@@ -148,6 +148,7 @@ const extPkg = JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'ut
   description: string;
   version: string;
   publisher: string;
+  icon?: string;
   keywords?: string[];
   categories?: string[];
   repository?: { url?: string };
@@ -161,12 +162,15 @@ const contentTypesXml = `<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
   <Default Extension=".txt" ContentType="text/plain"/>
   <Default Extension=".svg" ContentType="image/svg+xml"/>
+  <Default Extension=".png" ContentType="image/png"/>
 </Types>
 `;
 
 const tags = (extPkg.keywords ?? []).join(',');
 const categories = (extPkg.categories ?? ['Other']).join(',');
 const repoUrl = extPkg.repository?.url ?? '';
+const iconRelPath = extPkg.icon ? extPkg.icon.replace(/\\/g, '/').replace(/^\.\//, '') : '';
+const iconZipPath = iconRelPath ? `extension/${iconRelPath}` : '';
 
 const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
@@ -175,7 +179,9 @@ const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
     <DisplayName>${escapeXml(extPkg.displayName)}</DisplayName>
     <Description xml:space="preserve">${escapeXml(extPkg.description)}</Description>
     <Tags>${escapeXml(tags)}</Tags>
-    <Categories>${escapeXml(categories)}</Categories>
+    <Categories>${escapeXml(categories)}</Categories>${
+      iconZipPath ? `\n    <Icon>${escapeXml(iconZipPath)}</Icon>` : ''
+    }
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.85.0"/>
       <Property Id="Microsoft.VisualStudio.Services.Links.Source" Value="${escapeXml(repoUrl)}"/>
@@ -188,7 +194,11 @@ const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
   <Assets>
     <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
     <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
-    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true"/>
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true"/>${
+      iconZipPath
+        ? `\n    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="${escapeXml(iconZipPath)}" Addressable="true"/>`
+        : ''
+    }
   </Assets>
 </PackageManifest>
 `;
@@ -200,6 +210,9 @@ const entries: ZipEntry[] = [
   { name: 'extension/README.md', data: fs.readFileSync(path.join(extDir, 'README.md')) },
   { name: 'extension/LICENSE', data: fs.readFileSync(path.join(extDir, 'LICENSE')) },
   { name: 'extension/media/lit-nx-icon.svg', data: fs.readFileSync(path.join(extDir, 'media', 'lit-nx-icon.svg')) },
+  ...(iconRelPath
+    ? [{ name: iconZipPath, data: fs.readFileSync(path.join(extDir, iconRelPath)) }]
+    : []),
   { name: 'extension/dist/extension.js', data: fs.readFileSync(path.join(extDistDir, 'extension.js')) },
 ];
 
